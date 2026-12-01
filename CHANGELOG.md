@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.7.1
+**English**
+- **Panels with a non-default plant code.** Bytes 1-2 of every frame are the first two bytes of the plant code, not a constant `55 55`; all commands (start, keepalive, inputs, state, arm, disarm) are now addressed with the configured plant code. Until now they only worked with the factory code `55555555`. Reported by @giorgioparri (issue #1).
+- **Escaped bytes.** Inside a frame the panel sends `0x03` as `11 03` and `0x11` as `11 11`. The reader now removes the escapes and reads up to the real end of the frame, so replies whose data (or address) contain those values are no longer rejected. Frames we send escape the address, plant code and checksum the same way.
+- Tests cover a plant code containing `11` and `03` and a 25-input reply with those values as data. **Not yet tried on a real panel with a non-default plant code**: feedback welcome. Nothing changes for the factory code (the frames are identical to before).
+
+**Italiano**
+- **Centrali con codice impianto diverso da quello di fabbrica.** I byte 1-2 di ogni frame sono i primi due byte del codice impianto, non una costante `55 55`; tutti i comandi (avvio, keepalive, ingressi, stato, inserimento, disinserimento) ora sono indirizzati con il codice impianto configurato. Finora funzionavano solo con il codice di fabbrica `55555555`. Segnalato da @giorgioparri (issue #1).
+- **Byte con escape.** Dentro un frame la centrale invia `0x03` come `11 03` e `0x11` come `11 11`. Il lettore ora toglie gli escape e legge fino alla vera fine del frame, quindi le risposte con questi valori nei dati (o nell'indirizzo) non vengono più rifiutate. I frame che inviamo applicano lo stesso escape a indirizzo, codice impianto e checksum.
+- I test coprono un codice impianto con `11` e `03` e una risposta con 25 ingressi con quei valori nei dati. **Non ancora provato su una centrale reale con codice impianto diverso**: feedback benvenuto. Con il codice di fabbrica non cambia nulla (i frame sono identici a prima).
+
 ## 1.7.0
 **English**
 - **Real alarm detection.** The panel keeps saying "armed" while the siren sounds; the alarm shows only in the input bytes (bit `04`: `06` = open and in alarm, `04` = closed again but remembered). The alarm panel entity now reports **triggered** while an alarm is in progress, with the inputs in `ingressi_in_allarme`. Inputs left over in the panel's memory at the moment of arming are ignored until they clear, so an old alarm is not reported as new.

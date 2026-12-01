@@ -20,17 +20,38 @@ spec.loader.exec_module(proto)
 
 
 
-def inputs_frame(values, declared=None):
-    """0x84 reply: 16 81 55 55 00 00 <n> 00 84 <n bytes> <checksum> 03 (checksum not checked by the client)."""
-    n = len(values) if declared is None else declared
-    return bytes([0x16, 0x81, 0x55, 0x55, 0, 0, n, 0, 0x84, *values, 0xFE, 0xC9, 0x03])
+def stuff(data):
+    """Panel framing: 0x03 -> 11 03 and 0x11 -> 11 11 between 0x81 and the final 0x03."""
+    out = bytearray()
+    for byte in data:
+        if byte in (0x03, 0x11):
+            out.append(0x11)
+        out.append(byte)
+    return bytes(out)
 
 
-DISARMED = bytes.fromhex("16 81 55 55 00 00 02 00 80 00 00 fe d4 03")
-ARMED = bytes.fromhex("16 81 55 55 00 00 02 00 80 ff 00 fd d5 03")
-EVENT = bytes.fromhex(
-    "16 81 55 55 00 00 10 00 12 38 15 10 0a 1a 3d 43 00 00 00 06 00 ff 00 04 01 fd 29 03"
-)
+def reply(addr, cmd, data):
+    """16 81 addr 00 00 len(2) cmd data checksum 03, checksum = -(sum from addr to data), then stuffed."""
+    body = addr + bytes([0, 0, len(data) & 0xFF, len(data) >> 8, cmd]) + bytes(data)
+    chk = ((-sum(body)) & 0xFFFF).to_bytes(2, "big")
+    return b"\x16\x81" + stuff(body + chk) + b"\x03"
+
+
+def inputs_frame(values, declared=None, addr=b"\x55\x55"):
+    """0x84 reply; ``declared`` lies about the length to test the client's checks."""
+    frame = reply(addr, 0x84, bytes(values))
+    if declared is not None:
+        frame = bytearray(frame)
+        frame[addr_len_index(frame)] = declared
+        frame = bytes(frame)
+    return frame
+
+
+def addr_len_index(frame):
+    return 6  # 16 81 a a 00 00 <len>  (only used with an unstuffed address)
+
+
+EVENT_DATA = bytes.fromhex("38 15 10 0a 1a 3d 43 00 00 00 06 00 ff 00 04 01")
 
 
 STRUCT = {
@@ -64,6 +85,7 @@ class FakePanel:
         self.plant_id = "55555555"
         self.tech_code = "000000"
         self.tcp_frames = []
+        self.bad_frames = []  # frames whose address or checksum was wrong
 
     async def http(self, request):
         path = request.path
@@ -91,33 +113,63 @@ class FakePanel:
             self.mode_calls.append((await request.json())["cmd"])
         return web.json_response(body)
 
+    @property
+    def addr(self):
+        return bytes.fromhex(self.plant_id)[:2]
+
+    async def read_frame(self, reader):
+        """Read up to the first unescaped 0x03; return (raw frame, unstuffed body)."""
+        raw = bytearray(await reader.readexactly(1))  # 0x81
+        body = bytearray()
+        while True:
+            byte = (await reader.readexactly(1))[0]
+            raw.append(byte)
+            if byte == 0x11:
+                follower = (await reader.readexactly(1))[0]
+                raw.append(follower)
+                if follower in (0x03, 0x11):
+                    body.append(follower)
+                    continue
+                body.append(0x11)
+                byte = follower
+            if byte == 0x03:
+                return bytes(raw), bytes(body)
+            body.append(byte)
+
     async def tcp(self, reader, writer):
         try:
             while True:
-                frame = await reader.readuntil(b"\x03")
+                frame, body = await self.read_frame(reader)
                 self.tcp_frames.append(frame)
-                if frame == proto.CMD_START or frame[7:8] == b"\x49":
+                cmd = body[6]
+                chk = int.from_bytes(body[-2:], "big")
+                total = sum(body[:-2]) - (0x11 if cmd == 0x11 else 0)  # arm/disarm quirk: its 0x11 is not summed
+                if body[:2] != self.addr or (-total) & 0xFFFF != chk:
+                    self.bad_frames.append(frame)
+                if cmd in (0x60, 0x49):
                     writer.write(b"\x06")
-                elif frame == proto.CMD_KEEPALIVE:
+                elif cmd == 0x65:
                     writer.write(b"\x16")
-                elif frame == proto.CMD_INPUTS:
-                    writer.write(inputs_frame(self.inputs, self.declared))
-                elif frame == proto.CMD_GLOBAL_STATE:
-                    writer.write(ARMED if self.armed else DISARMED)
-                elif frame in (proto.CMD_ARM, proto.CMD_DISARM):
+                elif cmd == 0x84:
+                    writer.write(inputs_frame(self.inputs, self.declared, self.addr))
+                elif cmd == 0x80:
+                    writer.write(reply(self.addr, 0x80, b"\xff\x00" if self.armed else b"\x00\x00"))
+                elif cmd == 0x11:
+                    arming = body[10] == 0xFF
                     if self.obey:
-                        self.armed = frame == proto.CMD_ARM
+                        self.armed = arming
                     # Like the real panel: a lone 0x16 ~0.3 s after the command,
                     # then the 0x12 event ~0.2 s later.
                     await asyncio.sleep(0.3)
                     writer.write(b"\x16")
                     await writer.drain()
+                    event = reply(self.addr, 0x12, EVENT_DATA)
                     if self.event_mode == "normal":
                         await asyncio.sleep(0.2)
-                        writer.write(EVENT)
+                        writer.write(event)
                     elif self.event_mode == "late":
                         # Arrives after the client stopped waiting for it.
-                        asyncio.get_running_loop().call_later(3.6, writer.write, EVENT)
+                        asyncio.get_running_loop().call_later(3.6, writer.write, event)
                     # "none": the panel never sends the 0x12 event
                 await writer.drain()
         except (asyncio.IncompleteReadError, ConnectionError):
@@ -138,8 +190,18 @@ async def main():
     # The session frame built from the factory plant code is the captured one.
     assert proto.CMD_SESSION == bytes.fromhex("81 55 55 00 00 07 00 49 55 55 55 55 00 00 00 fd b2 03")
     other = proto.build_session_frame("12345678")
-    assert other[:8] == proto.CMD_SESSION[:8] and other[8:12] == bytes.fromhex("12345678") and len(other) == 18
+    # Bytes 1-2 are the first two bytes of the plant code, not a constant 55 55.
+    assert other[1:3] == bytes.fromhex("1234") and other[8:12] == bytes.fromhex("12345678") and len(other) == 18
     assert (-sum(other[1:-3])) & 0xFFFF == int.from_bytes(other[-3:-1], "big")
+    # Factory code: every re-addressed frame is the captured one.
+    for template in (proto.CMD_START, proto.CMD_KEEPALIVE, proto.CMD_INPUTS, proto.CMD_GLOBAL_STATE, proto.CMD_ARM, proto.CMD_DISARM):
+        assert proto.readdress_frame(template, "55555555") == template
+    # A plant code containing 0x11 and 0x03 is escaped (address 12 11, plant 03 11 ..).
+    esc = proto.build_session_frame("12110311")
+    assert esc[1:5] == bytes.fromhex("12 11 11 00") or esc[1:4] == bytes.fromhex("12 11 11"), esc.hex(" ")
+    assert esc.count(b"\x03") == esc.count(b"\x11\x03") + 1 and esc[-1] == 3
+    arm = proto.readdress_frame(proto.CMD_ARM, "12110311")
+    assert arm[1:4] == bytes.fromhex("12 11 11") and b"\x11\x81\xff\x00\xff" in arm  # payload untouched
     assert proto.valid_plant_id("55555555") and not proto.valid_plant_id("5555")
     assert proto.valid_tech_code("000000") and not proto.valid_tech_code("12a")
 
@@ -261,9 +323,32 @@ async def main():
         try:
             assert (await mine.read_state())["global_state"] == proto.STATE_DISARMED
             assert proto.build_session_frame("12345678") in panel.tcp_frames
-            print("custom plant/technical code: OK")
+            await mine.arm()
+            assert panel.armed and (await mine.read_state())["global_state"] == proto.STATE_ARMED
+            await mine.disarm()
+            assert not panel.armed
+            assert panel.bad_frames == [], panel.bad_frames  # every frame carried the right address and checksum
+            print("custom plant/technical code (also arm/disarm): OK")
         finally:
             await mine.close()
+
+        # Plant code with 0x11 and 0x03 in it: frames and replies carry escaped bytes.
+        panel.plant_id, panel.tech_code = "12110311", "654321"
+        panel.tcp_frames.clear()
+        panel.inputs = [0, 3, 0x11, 0, 6, 0, 0, 0, 0, 0x03, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]  # 25 inputs, with 03 and 11 as data
+        esc_client = proto.ElkronTcpClient("127.0.0.1", 5555, timeout=4, plant_id="12110311", tech_code="654321")
+        try:
+            state = await esc_client.read_state()
+            assert state["inputs"] == panel.inputs and len(state["inputs"]) == 25, state
+            assert state["global_state"] == proto.STATE_DISARMED
+            await esc_client.arm()
+            assert panel.armed
+            await esc_client.disarm()
+            assert not panel.armed and panel.bad_frames == [], panel.bad_frames
+            assert any(b"\x12\x11\x11" in f for f in panel.tcp_frames)
+            print("plant code with 0x11/0x03 and escaped data (25 inputs): OK")
+        finally:
+            await esc_client.close()
         print("ALL TESTS PASSED")
     finally:
         await client.close()

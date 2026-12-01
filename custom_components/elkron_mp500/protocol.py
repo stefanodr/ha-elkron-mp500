@@ -39,15 +39,66 @@ def _checksum(body: bytes) -> int:
     return (-sum(body)) & 0xFFFF
 
 
+ESCAPE = 0x11
+FRAME_END = 0x03
+
+
+def _stuff(data: bytes) -> bytes:
+    """Escape the two values the panel never sends raw inside a frame.
+
+    Between the leading 0x81 and the final 0x03, 0x03 travels as 11 03 and 0x11
+    as 11 11 (reported on a panel with a non-default plant code).
+    """
+    out = bytearray()
+    for byte in data:
+        if byte in (FRAME_END, ESCAPE):
+            out.append(ESCAPE)
+        out.append(byte)
+    return bytes(out)
+
+
+def _plant_address(plant_id: str) -> bytes:
+    """Bytes 1-2 of every frame: the first two BCD bytes of the plant code."""
+    return bytes.fromhex(plant_id)[:2]
+
+
 def build_session_frame(plant_id: str) -> bytes:
     """0x49 session frame. The plant code travels as 4 BCD bytes (8 digits).
 
     With the factory plant code 55555555 this is exactly the frame captured
-    from Hi-Connect. For other plant codes the bytes follow the same layout,
-    but that has not been verified on a real panel.
+    from Hi-Connect. For other plant codes the address and plant bytes follow
+    the plant code and 0x03/0x11 are escaped; see ``_stuff``.
     """
-    body = bytes.fromhex("55 55 00 00 07 00 49") + bytes.fromhex(plant_id) + bytes(3)
-    return b"\x81" + body + _checksum(body).to_bytes(2, "big") + b"\x03"
+    plant = bytes.fromhex(plant_id)
+    body = plant[:2] + bytes.fromhex("00 00 07 00 49") + plant + bytes(3)
+    return (
+        b"\x81"
+        + _stuff(plant[:2])
+        + bytes.fromhex("00 00 07 00 49")
+        + _stuff(plant)
+        + bytes(3)
+        + _stuff(_checksum(body).to_bytes(2, "big"))
+        + b"\x03"
+    )
+
+
+def readdress_frame(template: bytes, plant_id: str) -> bytes:
+    """Take a frame captured with the factory plant code and address it to another.
+
+    Only the two address bytes and the checksum change; the rest of the frame
+    (for arm/disarm, including its own 0x11) is sent exactly as captured.
+    """
+    address = _plant_address(plant_id)
+    factory = bytes.fromhex(DEFAULT_PLANT_ID)[:2]
+    checksum = int.from_bytes(template[-3:-1], "big")
+    checksum = (checksum - (sum(address) - sum(factory))) & 0xFFFF
+    return (
+        b"\x81"
+        + _stuff(address)
+        + template[3:-3]
+        + _stuff(checksum.to_bytes(2, "big"))
+        + b"\x03"
+    )
 
 
 def valid_plant_id(value: str) -> bool:
@@ -193,6 +244,12 @@ class ElkronTcpClient:
         self.timeout = timeout
         self._login = {"plantid": plant_id, "code": tech_code}
         self._session_frame = build_session_frame(plant_id)
+        self._start = readdress_frame(CMD_START, plant_id)
+        self._keepalive = readdress_frame(CMD_KEEPALIVE, plant_id)
+        self._cmd_inputs = readdress_frame(CMD_INPUTS, plant_id)
+        self._cmd_global_state = readdress_frame(CMD_GLOBAL_STATE, plant_id)
+        self._cmd_arm = readdress_frame(CMD_ARM, plant_id)
+        self._cmd_disarm = readdress_frame(CMD_DISARM, plant_id)
         self.model: str | None = None  # "cmodel" from /sys/info.cgi, e.g. "ELKRON - MP500/8"
         self._http: aiohttp.ClientSession | None = None
         self._refresh_task: asyncio.Task | None = None
@@ -405,21 +462,36 @@ class ElkronTcpClient:
             raise ElkronProtocolError(
                 f"Header risposta IT500WEB inatteso dopo 0x16: 0x{second[0]:02X}"
             )
-        header = bytes((first,)) + second + await asyncio.wait_for(
-            reader.readexactly(7), self.timeout
-        )
-        payload_length = header[6]
-        if payload_length > 240:
-            raise ElkronProtocolError(f"Lunghezza risposta IT500WEB non valida: {payload_length}")
-        trailer = await asyncio.wait_for(
-            reader.readexactly(payload_length + 3), self.timeout
-        )
-        frame = header + trailer
-        if frame[-1] != 0x03:
+        # Read up to the first unescaped 0x03, removing the 0x11 escapes, and
+        # rebuild the frame in its plain layout:
+        #   16 81 addr(2) 00 00 len(2, little-endian) cmd data checksum(2) 03
+        body = bytearray()
+        while True:
+            byte = await asyncio.wait_for(reader.readexactly(1), self.timeout)
+            value = byte[0]
+            if value == ESCAPE:
+                follower = (await asyncio.wait_for(reader.readexactly(1), self.timeout))[0]
+                if follower in (FRAME_END, ESCAPE):
+                    body.append(follower)
+                    continue
+                # Not an escape pair: a literal 0x11 followed by an ordinary byte.
+                body.append(ESCAPE)
+                value = follower
+            if value == FRAME_END:
+                break
+            body.append(value)
+            if len(body) > 600:
+                raise ElkronProtocolError("Risposta IT500WEB troppo lunga")
+        # addr(2) 00 00 len(2) cmd data checksum(2)
+        if len(body) < 9:
+            raise ElkronProtocolError(f"Risposta IT500WEB troppo corta: {len(body)} byte")
+        payload_length = body[4] | (body[5] << 8)
+        if len(body) != 9 + payload_length:
             raise ElkronProtocolError(
-                f"Terminatore risposta IT500WEB non valido: 0x{frame[-1]:02X}"
+                f"Lunghezza risposta IT500WEB non coerente: dichiarati {payload_length} byte, "
+                f"ricevuti {len(body) - 9}"
             )
-        return frame
+        return bytes((first, 0x81)) + bytes(body) + b"\x03"
 
     async def _exchange(
         self,
@@ -493,7 +565,7 @@ class ElkronTcpClient:
                 asyncio.open_connection(self.host, self.port), self.timeout
             )
             try:
-                await self._exchange(self._reader, self._writer, CMD_START, None)
+                await self._exchange(self._reader, self._writer, self._start, None)
                 await self._exchange(self._reader, self._writer, self._session_frame, None)
                 # The capture shows Hi-Connect sends its first keepalive after
                 # the startup ACKs and before the first state request.
@@ -501,7 +573,7 @@ class ElkronTcpClient:
                 await self._exchange(
                     self._reader,
                     self._writer,
-                    CMD_KEEPALIVE,
+                    self._keepalive,
                     None,
                     allow_ack_only=True,
                 )
@@ -525,7 +597,7 @@ class ElkronTcpClient:
                     await self._exchange(
                         self._reader,
                         self._writer,
-                        CMD_KEEPALIVE,
+                        self._keepalive,
                         None,
                         allow_ack_only=True,
                     )
@@ -599,7 +671,7 @@ class ElkronTcpClient:
     async def _read_global_state(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> bytes:
-        frame = await self._exchange(reader, writer, CMD_GLOBAL_STATE, 0x80)
+        frame = await self._exchange(reader, writer, self._cmd_global_state, 0x80)
         if frame[0] != 0x16 or frame[6] != 2 or len(frame) != 14:
             raise ElkronProtocolError("Risposta stato generale non valida")
         return bytes(frame[9:11])
@@ -611,13 +683,13 @@ class ElkronTcpClient:
                 input_frame = await self._exchange(
                     writer=writer,
                     reader=reader,
-                    command=CMD_INPUTS,
+                    command=self._cmd_inputs,
                     expected_command=0x84,
                 )
                 global_frame = await self._exchange(
                     writer=writer,
                     reader=reader,
-                    command=CMD_GLOBAL_STATE,
+                    command=self._cmd_global_state,
                     expected_command=0x80,
                 )
         except Exception as err:
@@ -650,7 +722,7 @@ class ElkronTcpClient:
         the session that is already open (as in the Hi-Connect capture), so a
         command costs no extra login.
         """
-        command = CMD_ARM if armed else CMD_DISARM
+        command = self._cmd_arm if armed else self._cmd_disarm
         expected = STATE_ARMED if armed else STATE_DISARMED
         self._check_paused()
         async with self._op_lock:
