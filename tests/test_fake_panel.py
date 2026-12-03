@@ -86,11 +86,27 @@ class FakePanel:
         self.tech_code = "000000"
         self.tcp_frames = []
         self.bad_frames = []  # frames whose address or checksum was wrong
+        self.cookies = set()  # TRACKID values handed out and still known
+        self.strict_cookie = False  # clogin answers 404 for an unknown/missing TRACKID
+        self.forget_cookies_once = False  # forget every cookie right before the next clogin
+        self.mode_delay = 0.0  # seconds before answering /sys/mode.cgi
 
     async def http(self, request):
         path = request.path
         self.http_paths.append(path)
         body = {"result": "ACK", "title": path}
+        track = request.cookies.get("TRACKID")
+        new_cookie = None
+        if path == "/sys/info.cgi" and not track and self.strict_cookie:
+            new_cookie = f"T{len(self.cookies) + 1}"
+            self.cookies.add(new_cookie)
+        if path == "/user/clogin.cgi" and self.strict_cookie:
+            if self.forget_cookies_once:
+                self.forget_cookies_once = False
+                self.cookies.clear()
+            if track not in self.cookies:
+                self.clogin_404 = getattr(self, "clogin_404", 0) + 1
+                return web.Response(status=404, text="404 - Not Found")
         if self.busy and path == "/sys/info.cgi":
             return web.Response(status=503, text="503 - Service Not Available")
         if path == "/user/login.cgi":
@@ -111,7 +127,12 @@ class FakePanel:
             body["data"] = {"authlevel": 5, "userid": 1, "username": "TECNICO"}
         if path == "/sys/mode.cgi":
             self.mode_calls.append((await request.json())["cmd"])
-        return web.json_response(body)
+            if self.mode_delay:
+                await asyncio.sleep(self.mode_delay)
+        response = web.json_response(body)
+        if new_cookie:
+            response.set_cookie("TRACKID", new_cookie)
+        return response
 
     @property
     def addr(self):
@@ -349,6 +370,81 @@ async def main():
             print("plant code with 0x11/0x03 and escaped data (25 inputs): OK")
         finally:
             await esc_client.close()
+
+        # --- issue #1: cookie handling, cancelled login, refused TCP port -----------------
+        panel.plant_id, panel.tech_code = "55555555", "000000"
+        panel.inputs = [0] * 9
+        panel.strict_cookie = True
+        # (a) a module that wants its TRACKID: the normal flow carries it
+        ck = proto.ElkronTcpClient("127.0.0.1", 5555, timeout=4)
+        try:
+            await ck.read_state()
+            assert getattr(panel, "clogin_404", 0) == 0
+            print("module that requires the TRACKID cookie: OK")
+        finally:
+            await ck.close()
+        # (b) the cookie is forgotten by the module right before CLOGIN (404): one retry on a fresh cookie works
+        panel.forget_cookies_once = True
+        ck = proto.ElkronTcpClient("127.0.0.1", 5555, timeout=4)
+        try:
+            assert (await ck.read_state())["global_state"] == proto.STATE_DISARMED
+            assert panel.clogin_404 == 1
+            print("clogin 404 -> fresh cookie -> retry: OK")
+        finally:
+            await ck.close()
+        # (c) wrong codes WITH a valid cookie are not tried twice
+        panel.clogins.clear()
+        panel.tech_code = "999999"
+        bad = proto.ElkronTcpClient("127.0.0.1", 5555, timeout=4)
+        try:
+            await bad.read_state()
+            raise AssertionError("wrong codes must be refused")
+        except proto.ElkronAuthError:
+            pass
+        finally:
+            await bad.close()
+        assert len(panel.clogins) == 1, panel.clogins  # NAK with a valid cookie: no second try
+        panel.tech_code = "000000"
+        panel.strict_cookie = False
+        print("wrong codes are tried once: OK")
+        # (d) a login cancelled in the middle (HA restart) still logs out
+        panel.http_paths.clear()
+        panel.mode_delay = 3.0
+        slow = proto.ElkronTcpClient("127.0.0.1", 5555, timeout=8)
+        task = asyncio.ensure_future(slow.read_state())
+        await asyncio.sleep(1.0)  # clogin done, waiting for mode.cgi
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        for _ in range(100):
+            if "/user/logout.cgi" in panel.http_paths:
+                break
+            await asyncio.sleep(0.1)
+        assert "/user/logout.cgi" in panel.http_paths, panel.http_paths
+        panel.mode_delay = 0.0
+        print("cancelled login still logs out: OK")
+        # (e) the TCP port refuses once right after the mode change: retried
+        real_open = asyncio.open_connection
+        refused = []
+
+        async def flaky(*a, **k):
+            if not refused:
+                refused.append(1)
+                raise ConnectionRefusedError(111, "refused")
+            return await real_open(*a, **k)
+
+        proto.asyncio.open_connection = flaky
+        try:
+            rc = proto.ElkronTcpClient("127.0.0.1", 5555, timeout=4)
+            try:
+                assert (await rc.read_state())["global_state"] == proto.STATE_DISARMED and refused
+                print("TCP port refused once -> retried: OK")
+            finally:
+                await rc.close()
+        finally:
+            proto.asyncio.open_connection = real_open
         print("ALL TESTS PASSED")
     finally:
         await client.close()

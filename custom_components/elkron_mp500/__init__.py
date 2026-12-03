@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 import logging
 import time
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
@@ -213,9 +215,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     try:
         await coordinator.async_config_entry_first_refresh()
-    except Exception:
-        await client.close()
+    except BaseException:
+        # Also when the setup is cancelled (restart while connecting): never leave
+        # a login open on the panel, it would keep everybody out for about 2 minutes.
+        closing = asyncio.ensure_future(client.close())
+        try:
+            await asyncio.shield(closing)
+        except asyncio.CancelledError:
+            pass
         raise
+
+    async def _close_on_stop(_event) -> None:
+        await client.close()
+
+    entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _close_on_stop))
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {
         "client": client,

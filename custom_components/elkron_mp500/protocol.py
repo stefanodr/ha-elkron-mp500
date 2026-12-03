@@ -8,6 +8,7 @@ import re
 import time
 
 import aiohttp
+from yarl import URL
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -146,6 +147,18 @@ class ElkronPausedError(ElkronProtocolError):
 class ElkronRejectedError(ElkronProtocolError):
     """The web server answered but refused the command (result != ACK)."""
 
+    def __init__(self, message: str, cookie_sent: bool = True) -> None:
+        super().__init__(message)
+        self.cookie_sent = cookie_sent
+
+
+class ElkronNotFoundError(ElkronProtocolError):
+    """HTTP 404: on /user/* the module answers so when it does not know our TRACKID cookie."""
+
+    def __init__(self, message: str, cookie_sent: bool = True) -> None:
+        super().__init__(message)
+        self.cookie_sent = cookie_sent
+
 
 class ElkronAuthError(ElkronProtocolError):
     """A login was refused (web user/password, or plant code/technical code)."""
@@ -266,6 +279,7 @@ class ElkronTcpClient:
         self.resume_at = 0.0  # time.monotonic() when a pause ends
         self.on_login = None  # called after every successful web login (counter)
         self._retry_at = 0.0  # time.monotonic() before which no new login is tried
+        self._cleanup_tasks: set[asyncio.Task] = set()
 
     @property
     def _base_url(self) -> str:
@@ -274,6 +288,7 @@ class ElkronTcpClient:
     async def _http_request(self, path: str, payload: dict | None = None) -> dict:
         assert self._http is not None
         url = self._base_url + path
+        sent = sorted(c.key for c in self._http.cookie_jar.filter_cookies(URL(url)).values())
         async with asyncio.timeout(self.timeout):
             if payload is None:
                 async with self._http.get(url) as response:
@@ -285,8 +300,16 @@ class ElkronTcpClient:
                     headers={"Content-Type": "application/json; charset=utf-8"},
                 ) as response:
                     body = await response.text()
+        # Cookie names only (never values): tells whether the module handed out its
+        # TRACKID cookie and whether we sent one.
+        _LOGGER.debug(
+            "HTTP %s -> %s (cookie inviati: %s, cookie ricevuti: %s)",
+            path, response.status, sent, sorted(response.cookies.keys()),
+        )
         if response.status == 503:
             raise ElkronBusyError(f"Web server occupato ({path})")
+        if response.status == 404:
+            raise ElkronNotFoundError(f"HTTP {path}: stato 404", cookie_sent=bool(sent))
         if response.status != 200:
             raise ElkronProtocolError(f"HTTP {path}: stato {response.status}")
         try:
@@ -295,7 +318,8 @@ class ElkronTcpClient:
             raise ElkronProtocolError(f"Risposta HTTP non JSON da {path}") from err
         if result.get("result") != "ACK":
             raise ElkronRejectedError(
-                f"Comando HTTP rifiutato da {path} (risposta: {body[:200]})"
+                f"Comando HTTP rifiutato da {path} (risposta: {body[:200]})",
+                cookie_sent=bool(sent),
             )
         return result
 
@@ -332,7 +356,7 @@ class ElkronTcpClient:
                         f"sulla centrale (sesstate {sesstate})"
                     )
                 try:
-                    login = await self._http_request("/user/clogin.cgi", self._login)
+                    login = await self._clogin()
                 except ElkronRejectedError as err:
                     raise ElkronAuthError(
                         "Accesso locale rifiutato dalla centrale: codici errati oppure un altro "
@@ -345,6 +369,11 @@ class ElkronTcpClient:
                 await self._http_request("/sys/info.cgi")
                 await self._http_request("/sys/mode.cgi", CMD_MODE_3)
                 await self._http_request("/sys/info.cgi")
+            except asyncio.CancelledError:
+                # Home Assistant stopped or reloaded while the login was in progress:
+                # leave the panel anyway (a login left open blocks everybody for ~2 min).
+                self._spawn_cleanup(logged_in)
+                raise
             except Exception as err:
                 if isinstance(err, ElkronBusyError) and not logged_in:
                     # Somebody else is using the panel: just wait, no penalty.
@@ -377,6 +406,52 @@ class ElkronTcpClient:
                 except Exception:  # noqa: BLE001 - the counter must never break the login
                     _LOGGER.debug("Contatore login non aggiornato", exc_info=True)
             self._refresh_task = asyncio.create_task(self._refresh_http_session())
+
+    async def _fresh_http_session(self) -> None:
+        """Throw the cookie away and ask the module for a new TRACKID (cookie-less /sys/info.cgi)."""
+        if self._http is not None and not self._http.closed:
+            await self._http.close()
+        self._http = aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=self.timeout),
+            cookie_jar=aiohttp.CookieJar(unsafe=True),
+            headers={"User-Agent": "Home Assistant Elkron MP500"},
+        )
+        await self._http_request("/sys/info.cgi")
+
+    async def _clogin(self) -> dict:
+        """CLOGIN, with one retry on a brand-new cookie when the cookie is the likely culprit.
+
+        On some modules a login without a known TRACKID cookie is answered 404, or NAK
+        when no cookie was sent at all; a cookie-less GET /sys/info.cgi hands out a fresh
+        one (issue #1). A NAK that did carry a cookie means wrong codes: no retry, so a
+        wrong code is never tried twice.
+        """
+        try:
+            return await self._http_request("/user/clogin.cgi", self._login)
+        except (ElkronNotFoundError, ElkronRejectedError) as err:
+            if isinstance(err, ElkronRejectedError) and err.cookie_sent:
+                raise
+            _LOGGER.info(
+                "CLOGIN rifiutato senza un cookie valido (%s): richiedo un cookie nuovo e riprovo una volta", err
+            )
+            await self._fresh_http_session()
+            return await self._http_request("/user/clogin.cgi", self._login)
+
+    def _spawn_cleanup(self, logged_in: bool) -> None:
+        """Log out in a task that survives the cancellation of the caller."""
+
+        async def cleanup() -> None:
+            if logged_in:
+                await self._teardown()
+            else:
+                await self._close_tcp()
+                if self._http is not None and not self._http.closed:
+                    await self._http.close()
+                self._http = None
+
+        task = asyncio.ensure_future(cleanup())
+        self._cleanup_tasks.add(task)
+        task.add_done_callback(self._cleanup_tasks.discard)
 
     async def _stop_http_refresh(self) -> None:
         task, self._refresh_task = self._refresh_task, None
@@ -561,9 +636,7 @@ class ElkronTcpClient:
         async with self._tcp_lock:
             if self._reader is not None and self._writer is not None and not self._writer.is_closing():
                 return self._reader, self._writer
-            self._reader, self._writer = await asyncio.wait_for(
-                asyncio.open_connection(self.host, self.port), self.timeout
-            )
+            self._reader, self._writer = await self._open_tcp()
             try:
                 await self._exchange(self._reader, self._writer, self._start, None)
                 await self._exchange(self._reader, self._writer, self._session_frame, None)
@@ -585,6 +658,20 @@ class ElkronTcpClient:
             self._started = True
             self._keepalive_task = asyncio.create_task(self._tcp_keepalive())
             return self._reader, self._writer
+
+    async def _open_tcp(self, attempts: int = 4) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        """Open the TCP service; it can refuse for a moment right after the mode change."""
+        for attempt in range(1, attempts + 1):
+            try:
+                return await asyncio.wait_for(
+                    asyncio.open_connection(self.host, self.port), self.timeout
+                )
+            except ConnectionRefusedError:
+                if attempt == attempts:
+                    raise
+                _LOGGER.debug("Porta TCP rifiutata (tentativo %s/%s): riprovo tra 1 s", attempt, attempts)
+                await asyncio.sleep(1)
+        raise AssertionError("unreachable")  # pragma: no cover
 
     async def _tcp_keepalive(self) -> None:
         """Hi-Connect keeps the socket alive with frequent 0x65/0x16 pairs."""

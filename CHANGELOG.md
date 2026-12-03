@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.7.2
+**English**
+- **No login left open on restart.** If Home Assistant was restarted or the integration reloaded while it was connecting, the technical session stayed open on the panel and the next start waited about two minutes for it to expire (`sesstate 5`). The integration now always logs out, also when the setup is cancelled and when Home Assistant stops.
+- **Re-reading names no longer fails with "username or password not valid".** The panel allows one web login at a time, so with the integration's own session open any other login was refused (and the attempt could break the running session). While the names are read the integration now leaves the panel for a few seconds and then reconnects.
+- **TCP port refused right after the mode change** (`Errno 111`): the connection is now retried a few times (1 s apart) instead of failing the whole login.
+- **Cookie handling (issue #1).** A `clogin.cgi` answered with 404, or with NAK when no cookie was sent, now gets one retry on a brand-new cookie (a cookie-less `GET /sys/info.cgi`). A NAK that carried a cookie (wrong codes) is never repeated. The debug log now shows which cookie names were sent and received (never their values), to help find the cause on modules where the first login is refused.
+- Not changed: the alarm memory on firmware 01.10 (byte `0x09` instead of `0x04`); we need more data (see issue #1).
+
+**Italiano**
+- **Nessun login lasciato aperto al riavvio.** Se Home Assistant veniva riavviato o l'integrazione ricaricata mentre si connetteva, la sessione tecnica restava aperta sulla centrale e all'avvio successivo si aspettavano circa due minuti che scadesse (`sesstate 5`). Ora l'integrazione esce sempre dal login, anche quando l'avvio viene interrotto e quando Home Assistant si ferma.
+- **La rilettura dei nomi non fallisce più con "utente o password non validi".** La centrale accetta un solo accesso web alla volta: con la sessione dell'integrazione aperta qualsiasi altro login veniva rifiutato (e il tentativo poteva rompere la sessione in corso). Durante la lettura dei nomi l'integrazione ora lascia la centrale per qualche secondo e poi si riconnette.
+- **Porta TCP rifiutata subito dopo il cambio di modalità** (`Errno 111`): la connessione viene riprovata alcune volte (a distanza di 1 s) invece di far fallire tutto il login.
+- **Gestione del cookie (issue #1).** Un `clogin.cgi` che risponde 404, o NAK quando non era stato inviato nessun cookie, ora riceve un nuovo tentativo con un cookie nuovo (un `GET /sys/info.cgi` senza cookie). Un NAK arrivato con un cookie (codici errati) non viene mai ripetuto. Il log di debug mostra quali cookie (solo i nomi, mai i valori) sono stati inviati e ricevuti, per trovare la causa sui moduli in cui il primo login viene rifiutato.
+- Non modificata: la memoria allarme sul firmware 01.10 (byte `0x09` invece di `0x04`); servono più dati (vedi issue #1).
+
 ## 1.7.1
 **English**
 - **Panels with a non-default plant code.** Bytes 1-2 of every frame are the first two bytes of the plant code, not a constant `55 55`; all commands (start, keepalive, inputs, state, arm, disarm) are now addressed with the configured plant code. Until now they only worked with the factory code `55555555`. Reported by @giorgioparri (issue #1).

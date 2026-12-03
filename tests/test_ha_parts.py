@@ -287,6 +287,36 @@ async def main():
     assert entry.data == {"host": "192.168.1.50"}  # login is not stored
     assert result["data"][const.CONF_NAMES] == {} and result["data"][const.CONF_STRUCTURE] == STRUCTURE, result
 
+    # With a running client, its web session is released while the names are read, then resumed
+    events = []
+
+    class FakeClient:
+        async def pause(self, minutes=15):
+            events.append(("pause", minutes))
+
+        def resume(self):
+            events.append("resume")
+
+    async def fetch_events(host, user, pwd, timeout=8.0):
+        events.append("fetch")
+        return STRUCTURE
+
+    config_flow.fetch_structure = fetch_events
+    fake_hass.data[const.DOMAIN]["e1"]["client"] = FakeClient()
+    await new_flow().async_step_init(validated)
+    assert events == [("pause", 2), "fetch", "resume"], events
+    events.clear()
+
+    async def failing_fetch(*a, **k):
+        raise ElkronBusyError("busy")
+
+    config_flow.fetch_structure = failing_fetch
+    await new_flow().async_step_init(validated)
+    assert events == [("pause", 2), "resume"], events  # resumed even when the read fails
+    del fake_hass.data[const.DOMAIN]["e1"]["client"]
+    config_flow.fetch_structure = ok_fetch
+    print("options refresh pauses and resumes the connection: OK")
+
     # refresh while the panel is busy: error shown, nothing saved
     async def busy_fetch(*a, **k):
         raise ElkronBusyError("busy")

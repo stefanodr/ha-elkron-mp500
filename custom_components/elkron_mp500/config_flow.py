@@ -275,9 +275,19 @@ class ElkronOptionsFlow(config_entries.OptionsFlow):
             disarm = {CONF_DISARM_SALT: salt, CONF_DISARM_HASH: digest}
 
         if user_input.get(CONF_REFRESH):
-            new_structure, error = await _web_structure(
-                entry.data[CONF_HOST], web_user, web_password
-            )
+            # The panel allows one web login at a time: while the integration holds its
+            # own session any other login is refused (and the attempt would break it).
+            # Leave the panel for the few seconds the name reading takes.
+            client = self.hass.data.get(DOMAIN, {}).get(entry.entry_id, {}).get("client")
+            if client is not None:
+                await client.pause(minutes=2)
+            try:
+                new_structure, error = await _web_structure(
+                    entry.data[CONF_HOST], web_user, web_password
+                )
+            finally:
+                if client is not None:
+                    client.resume()
             if error:
                 return self._form(
                     {
