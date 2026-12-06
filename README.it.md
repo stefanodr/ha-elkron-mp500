@@ -99,7 +99,8 @@ Gli `entity_id` sono fissi e non cambiano se rinomini gli ingressi: `alarm_contr
 
 - `binary_sensor.*ingresso_N*`: acceso (aperto/rilevato) = bit `02` del valore, spento = chiuso. Attributi: `raw_state` (valore grezzo), `allarme` (questo ingresso ha fatto scattare l'allarme), `settori`.
 - `alarm_control_panel.*sistema*`: `disarmed`, `armed_away`, **`triggered`** (allarme in corso: inserito e almeno un ingresso segnalato dalla centrale); con altri valori (per esempio solo alcuni settori inseriti dall'app) mostra **armed_custom_bypass** e l'attributo `stato_grezzo`. Attributi `sessioni_aperte`, `ingressi_in_allarme`.
-- `switch.elkron_mp500_connessione`: acceso = integrazione collegata; spento = in pausa per pagina web/app.
+- `switch.elkron_mp500_connessione`: acceso = integrazione collegata; spento = in pausa per pagina web/app. Attributi `login_totali`, `avvii` (avvii dell'integrazione) e `login_extra`.
+- `sensor.elkron_mp500_login_extra` (diagnostico): login oltre quello di ogni avvio; deve restare vicino a zero.
 - `binary_sensor.elkron_mp500_memoria_allarme`: acceso finché la centrale ricorda un allarme (attributo `ingressi`).
 - `event.elkron_mp500_allarme`: genera `alarm_triggered` quando l'allarme parte e `alarm_stopped` quando finisce (attributo `ingressi`); un evento non si perde mai, nemmeno con un allarme breve.
 - Se la centrale non risponde da più di 5 minuti (e l'interruttore di connessione è acceso) compare una voce in **Riparazioni**.

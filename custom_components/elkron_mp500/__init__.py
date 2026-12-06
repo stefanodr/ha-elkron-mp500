@@ -37,7 +37,7 @@ from .protocol import ElkronBackoffError, ElkronBusyError, ElkronPausedError, El
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = ["binary_sensor", "alarm_control_panel", "switch", "event"]
+PLATFORMS = ["binary_sensor", "alarm_control_panel", "switch", "event", "sensor"]
 
 # How long the last valid state is shown after a failed reading before the
 # entities become unavailable (a stale door state must not look current).
@@ -49,20 +49,41 @@ class LoginCounter:
 
     The panel was seen to stop answering after many logins; this number tells how
     many it can take. It survives Home Assistant restarts.
+
+    Every start of the integration (a Home Assistant restart or a reload) makes one
+    login on purpose, so starts are counted too: ``extra`` = logins beyond those,
+    which should stay close to zero.
     """
 
     def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
         self._store = Store(hass, 1, f"{DOMAIN}_logins_{entry_id}")
         self.count = 0
+        self.starts = 0
         self.since = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
         self.count = int(data.get("count", 0))
         self.since = data.get("since", self.since)
+        if data and "starts" not in data:
+            # Counter saved before starts were counted: its logins cannot be told
+            # apart from restarts, so begin a clean count.
+            _LOGGER.info("Contatore login senza conteggio degli avvii: riparto da zero")
+            self.count = 0
+            self.since = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        self.starts = int(data.get("starts", 0)) if "starts" in data else 0
 
     def _data(self) -> dict:
-        return {"count": self.count, "since": self.since}
+        return {"count": self.count, "starts": self.starts, "since": self.since}
+
+    @property
+    def extra(self) -> int:
+        """Logins beyond the one each start of the integration makes."""
+        return max(0, self.count - self.starts)
+
+    def register_start(self) -> None:
+        self.starts += 1
+        self._store.async_delay_save(self._data, 30)
 
     def increment(self) -> None:
         self.count += 1
@@ -70,6 +91,7 @@ class LoginCounter:
 
     def reset(self) -> None:
         self.count = 0
+        self.starts = 0
         self.since = datetime.now(timezone.utc).isoformat(timespec="seconds")
         self._store.async_delay_save(self._data, 1)
 
@@ -211,6 +233,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator = ElkronCoordinator(hass, client, interval)
     counter = LoginCounter(hass, entry.entry_id)
     await counter.async_load()
+    counter.register_start()
     client.on_login = counter.increment
 
     try:

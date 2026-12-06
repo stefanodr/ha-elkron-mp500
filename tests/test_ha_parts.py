@@ -242,6 +242,55 @@ async def main():
     integration.time.monotonic = real
     print("Repairs issue after 5 minutes: OK")
 
+    # 3e) login counter: restarts and reloads are not "extra" logins
+    class FakeStore:
+        saved = None
+
+        def __init__(self, *a, **k):
+            pass
+
+        async def async_load(self):
+            return FakeStore.saved
+
+        def async_delay_save(self, getter, delay):
+            FakeStore.saved = getter()
+
+    real_store = integration.Store
+    integration.Store = FakeStore
+    try:
+        lc = integration.LoginCounter(object(), "e1")
+        await lc.async_load()
+        lc.register_start()
+        lc.increment()  # the login of this start
+        assert (lc.count, lc.starts, lc.extra) == (1, 1, 0)
+        lc2 = integration.LoginCounter(object(), "e1")  # Home Assistant restarted
+        await lc2.async_load()
+        lc2.register_start()
+        lc2.increment()
+        assert (lc2.count, lc2.starts, lc2.extra) == (2, 2, 0), (lc2.count, lc2.starts)
+        lc2.increment()  # the session dropped and was reopened
+        assert lc2.extra == 1
+        lc2.reset()
+        assert (lc2.count, lc2.starts, lc2.extra) == (0, 0, 0)
+        # a counter saved by the previous version (no "starts") starts clean
+        FakeStore.saved = {"count": 12, "since": "2026-12-03T08:15:44+00:00"}
+        old = integration.LoginCounter(object(), "e1")
+        await old.async_load()
+        assert (old.count, old.starts, old.extra) == (0, 0, 0)
+        # more starts than logins (setup retried before logging in) never goes negative
+        old.register_start(); old.register_start()
+        assert old.extra == 0
+        # entities
+        from custom_components.elkron_mp500 import sensor as sensor_platform
+        lc3 = integration.LoginCounter(object(), "e1")
+        lc3.count, lc3.starts = 5, 2
+        sens = sensor_platform.ElkronLoginExtraSensor(coordinator, lc3, SimpleNamespace(entry_id="e1"))
+        assert sens.native_value == 3 and sens.entity_id == "sensor.elkron_mp500_login_extra"
+        assert sens.extra_state_attributes["avvii"] == 2 and sens.available
+    finally:
+        integration.Store = real_store
+    print("login counter (starts vs extra logins): OK")
+
     # 4) options flow
     coordinator.data = {"inputs": [0] * 9}
     entry = SimpleNamespace(

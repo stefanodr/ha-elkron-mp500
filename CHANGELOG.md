@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.7.3
+**English**
+- **Extra logins are now measured.** The integration counts how many times it has started (Home Assistant restarts and reloads, one login each) and shows the logins beyond those as `sensor.elkron_mp500_login_extra` (diagnostic). It should stay close to zero; a value that keeps growing means the session is being dropped and reopened. The connection switch has the new attributes `avvii` and `login_extra` next to `login_totali`.
+- The counter saved by the previous version cannot tell restarts from other logins, so it starts again from zero once, on the first start after the update. `reset_login_counter` now resets both numbers.
+- Limit: a setup that fails and is retried by Home Assistant counts as a new start, so `login_extra` can read slightly lower than the real value (never negative).
+
+**Italiano**
+- **I login in più ora si misurano.** L'integrazione conta quante volte è stata avviata (riavvii di Home Assistant e ricariche, un login ciascuno) e mostra i login oltre quelli come `sensor.elkron_mp500_login_extra` (diagnostico). Deve restare vicino a zero; un valore che continua a salire indica che la sessione cade e viene riaperta. L'interruttore di connessione ha i nuovi attributi `avvii` e `login_extra` accanto a `login_totali`.
+- Il contatore salvato dalla versione precedente non distingue i riavvii dagli altri login, quindi riparte da zero una volta, al primo avvio dopo l'aggiornamento. `reset_login_counter` ora azzera entrambi i numeri.
+- Limite: un avvio che fallisce e viene ritentato da Home Assistant conta come un nuovo avvio, quindi `login_extra` può risultare leggermente più basso del reale (mai negativo).
+
 ## 1.7.2
 **English**
 - **No login left open on restart.** If Home Assistant was restarted or the integration reloaded while it was connecting, the technical session stayed open on the panel and the next start waited about two minutes for it to expire (`sesstate 5`). The integration now always logs out, also when the setup is cancelled and when Home Assistant stops.

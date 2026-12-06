@@ -101,7 +101,8 @@ Entity ids are fixed and do not change if you rename the inputs: `alarm_control_
 
 - `binary_sensor.*ingresso_N*`: on (open/detected) = bit `02` of the value, off = closed. Attributes: `raw_state` (raw value), `allarme` (this input raised the alarm), `settori`.
 - `alarm_control_panel.*sistema*`: `disarmed`, `armed_away`, **`triggered`** (alarm in progress: armed and at least one input flagged by the panel); with any other value (for example only some sectors armed from the app) it shows **armed_custom_bypass** and the `stato_grezzo` attribute. Attributes: `sessioni_aperte`, `ingressi_in_allarme`.
-- `switch.elkron_mp500_connessione`: on = integration connected; off = paused so the web page/app can log in.
+- `switch.elkron_mp500_connessione`: on = integration connected; off = paused so the web page/app can log in. Attributes `login_totali`, `avvii` (starts of the integration) and `login_extra`.
+- `sensor.elkron_mp500_login_extra` (diagnostic): logins beyond the one each start makes; it should stay close to zero.
 - `binary_sensor.elkron_mp500_memoria_allarme`: on while the panel remembers an alarm (attribute `ingressi`).
 - `event.elkron_mp500_allarme`: fires `alarm_triggered` when the alarm starts and `alarm_stopped` when it ends (attribute `ingressi`); an event is never missed, even for a short alarm.
 - If the panel does not answer for more than 5 minutes (and the connection switch is on), a **Repairs** entry appears in Home Assistant.

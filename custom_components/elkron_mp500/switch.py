@@ -60,7 +60,12 @@ class ElkronConnectionSwitch(CoordinatorEntity, SwitchEntity):
 
     @property
     def extra_state_attributes(self):
-        attrs = {"login_totali": self._logins.count, "contatore_dal": self._logins.since}
+        attrs = {
+            "login_totali": self._logins.count,
+            "avvii": self._logins.starts,
+            "login_extra": self._logins.extra,
+            "contatore_dal": self._logins.since,
+        }
         if self._client.paused:
             left = max(0.0, self._client.resume_at - time.monotonic())
             attrs["riprende_alle"] = (datetime.now(timezone.utc) + timedelta(seconds=left)).isoformat(
