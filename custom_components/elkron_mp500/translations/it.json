@@ -31,7 +31,7 @@
     "step": {
       "init": {
         "title": "Elkron MP500",
-        "description": "Intervallo di lettura (da 1 s). Per rileggere nomi e settori dalla centrale spunta \"Rileggi i nomi\" e inserisci utente e password del Web Server (non vengono salvati): i nomi scritti a mano vengono sostituiti da quelli della centrale. Nome e tipo di ogni ingresso restano modificabili; il tipo decide se si legge Aperto/Chiuso o Rilevato. Il codice di disinserimento lo scegli tu qui, in Home Assistant: non è un codice della centrale. Se impostato, Home Assistant lo chiede prima di disinserire; l'inserimento resta senza codice.",
+        "description": "Intervallo di lettura (da 1 s). Per rileggere nomi e settori dalla centrale spunta \"Rileggi i nomi\" e inserisci utente e password del Web Server (non vengono salvati): i nomi scritti a mano vengono sostituiti da quelli della centrale. Nome e tipo di ogni ingresso restano modificabili; il tipo decide se si legge Aperto/Chiuso o Rilevato. Il codice di disinserimento lo scegli tu qui, in Home Assistant: non è un codice della centrale. Se impostato, Home Assistant lo chiede prima di disinserire; l'inserimento resta senza codice. \"Consenti il disinserimento senza codice alle automazioni\" abilita il servizio elkron_mp500.scheduled_disarm (usato dal blueprint dell'orario): chi può eseguire automazioni o script potrà quindi disinserire; il tastierino della card, alarm_disarm e gli assistenti vocali continuano a chiedere il codice.",
         "data": {
           "scan_interval": "Intervallo di polling (secondi)",
           "name_1": "Nome ingresso 1",
@@ -70,7 +70,8 @@
           "web_password": "Password Web Server (solo per rileggere i nomi, non viene salvata)",
           "refresh_structure": "Rileggi i nomi dalla centrale",
           "disarm_code": "Codice di disinserimento (6 cifre, facoltativo: vuoto = invariato)",
-          "clear_disarm_code": "Togli il codice di disinserimento"
+          "clear_disarm_code": "Togli il codice di disinserimento",
+          "allow_scheduled_disarm": "Consenti il disinserimento senza codice alle automazioni"
         }
       }
     },

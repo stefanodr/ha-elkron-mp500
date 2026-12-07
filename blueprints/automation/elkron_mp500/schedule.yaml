@@ -1,0 +1,250 @@
+blueprint:
+  name: Elkron MP500 - Schedule / Orario inserimento e disinserimento
+  description: >
+    EN: Arms the alarm in the evening and disarms it in the morning, like the panel's weekly programmer, with more options:
+    a warning before arming, no arming (and a notification naming the input) if an input is open, a "postpone" switch, a "vacation"
+    switch that keeps the alarm armed in the morning, and an optional workday sensor so mornings are skipped on holidays.
+    The morning disarm uses the service elkron_mp500.scheduled_disarm, which works only if you enable "Allow disarming without a code
+    from automations" in the integration options. Turn off the panel's own programmer so the two do not overlap.
+
+
+    IT: Inserisce l'allarme la sera e lo disinserisce la mattina, come il programmatore settimanale della centrale, con più
+    possibilità: avviso prima di inserire, niente inserimento (e una notifica che indica l'ingresso) se un ingresso è aperto, un
+    interruttore "posticipa", un interruttore "vacanza" che lascia l'allarme inserito la mattina e un sensore giorni lavorativi
+    facoltativo per saltare le mattine festive. Il disinserimento del mattino usa il servizio elkron_mp500.scheduled_disarm, che
+    funziona solo se abiliti "Consenti il disinserimento senza codice alle automazioni" nelle opzioni dell'integrazione. Spegni il
+    programmatore orario della centrale perché i due non si sovrappongano.
+  domain: automation
+  author: Stefano Di Ricco
+  source_url: https://github.com/stefanodr/ha-elkron-mp500/blob/main/blueprints/automation/elkron_mp500/schedule.yaml
+  input:
+    alarm_panel:
+      name: Alarm panel / Centrale
+      selector:
+        entity:
+          filter:
+            - integration: elkron_mp500
+              domain: alarm_control_panel
+    arm_section:
+      name: Evening arming / Inserimento serale
+      icon: mdi:shield-lock
+      collapsed: false
+      input:
+        arm_time:
+          name: Arm at / Inserisci alle
+          default: "23:45:00"
+          selector:
+            time:
+        arm_days:
+          name: Arm on these days / Giorni di inserimento
+          default: [mon, tue, wed, thu, fri, sat, sun]
+          selector:
+            select:
+              multiple: true
+              mode: list
+              options:
+                - {label: Mon / Lun, value: mon}
+                - {label: Tue / Mar, value: tue}
+                - {label: Wed / Mer, value: wed}
+                - {label: Thu / Gio, value: thu}
+                - {label: Fri / Ven, value: fri}
+                - {label: Sat / Sab, value: sat}
+                - {label: Sun / Dom, value: sun}
+        warn_minutes:
+          name: Warn N minutes before arming (0 = no warning) / Avviso N minuti prima (0 = nessuno)
+          default: 5
+          selector:
+            number:
+              min: 0
+              max: 30
+              unit_of_measurement: min
+        postpone:
+          name: Postpone switch (optional) / Interruttore "posticipa" (facoltativo)
+          description: >
+            EN: If this switch is on when the warning ends, arming is skipped and the switch is turned off.
+            IT: Se è acceso quando finisce l'avviso, l'inserimento viene saltato e l'interruttore si spegne.
+          default: []
+          selector:
+            entity:
+              domain: input_boolean
+        arm_if_open:
+          name: Arm even if an input is open / Inserisci anche con un ingresso aperto
+          default: false
+          selector:
+            boolean:
+    disarm_section:
+      name: Morning disarming / Disinserimento mattutino
+      icon: mdi:shield-off
+      collapsed: false
+      input:
+        disarm_enabled:
+          name: Disarm in the morning / Disinserisci la mattina
+          default: true
+          selector:
+            boolean:
+        disarm_time:
+          name: Disarm at / Disinserisci alle
+          default: "07:25:00"
+          selector:
+            time:
+        disarm_days:
+          name: Disarm on these days / Giorni di disinserimento
+          default: [mon, tue, wed, thu, fri, sat, sun]
+          selector:
+            select:
+              multiple: true
+              mode: list
+              options:
+                - {label: Mon / Lun, value: mon}
+                - {label: Tue / Mar, value: tue}
+                - {label: Wed / Mer, value: wed}
+                - {label: Thu / Gio, value: thu}
+                - {label: Fri / Ven, value: fri}
+                - {label: Sat / Sab, value: sat}
+                - {label: Sun / Dom, value: sun}
+        workday_sensor:
+          name: Workday sensor (optional) / Sensore giorni lavorativi (facoltativo)
+          description: >
+            EN: If set, the morning disarm happens only when it is on (the Workday integration, for example).
+            IT: Se indicato, il disinserimento del mattino avviene solo quando è acceso (per esempio l'integrazione Giorni lavorativi).
+          default: []
+          selector:
+            entity:
+              domain: binary_sensor
+        vacation:
+          name: Vacation switch (optional) / Interruttore vacanza (facoltativo)
+          description: >
+            EN: While it is on, the morning disarm is skipped and the alarm stays armed.
+            IT: Finché è acceso, il disinserimento del mattino viene saltato e l'allarme resta inserito.
+          default: []
+          selector:
+            entity:
+              domain: input_boolean
+    notify_section:
+      name: Notifications / Avvisi
+      icon: mdi:bell
+      collapsed: true
+      input:
+        notify_actions:
+          name: Actions to run for each message / Azioni per ogni messaggio
+          description: >
+            EN: Variables: {{ messaggio }} (the text) and {{ evento }} (arming_soon, arming_blocked, armed, disarmed).
+            IT: Variabili: {{ messaggio }} (il testo) e {{ evento }} (arming_soon, arming_blocked, armed, disarmed).
+          default: []
+          selector:
+            action:
+        notify_done:
+          name: Also notify when armed / disarmed / Avvisa anche a inserimento e disinserimento avvenuti
+          default: false
+          selector:
+            boolean:
+
+mode: single
+max_exceeded: silent
+
+variables:
+  panel_entity: !input alarm_panel
+  warn_minutes: !input warn_minutes
+  arm_if_open: !input arm_if_open
+  postpone_switch: !input postpone
+  workday_entity: !input workday_sensor
+  vacation_entity: !input vacation
+  arm_days: !input arm_days
+  disarm_days: !input disarm_days
+  notify_done: !input notify_done
+  disarm_enabled: !input disarm_enabled
+  open_inputs: >-
+    {% set names = namespace(l=[]) %}
+    {% for i in range(1, 17) %}
+      {% set e = 'binary_sensor.elkron_mp500_ingresso_' ~ i %}
+      {% if states(e) == 'on' %}
+        {% set names.l = names.l + [state_attr(e, 'friendly_name') or e] %}
+      {% endif %}
+    {% endfor %}
+    {{ names.l | join(', ') }}
+
+trigger:
+  - platform: time
+    at: !input arm_time
+    id: arm
+  - platform: time
+    at: !input disarm_time
+    id: disarm
+
+action:
+  - choose:
+      # ---- evening: arm --------------------------------------------------
+      - conditions:
+          - condition: trigger
+            id: arm
+          - condition: template
+            value_template: "{{ now().strftime('%a') | lower in arm_days }}"
+          - condition: template
+            value_template: "{{ is_state(panel_entity, 'disarmed') }}"
+        sequence:
+          - if:
+              - condition: template
+                value_template: "{{ warn_minutes | int(0) > 0 }}"
+            then:
+              - variables:
+                  evento: arming_soon
+                  messaggio: "L'allarme si inserisce tra {{ warn_minutes | int(0) }} minuti."
+              - sequence: !input notify_actions
+              - delay:
+                  minutes: "{{ warn_minutes | int(0) }}"
+          - if:
+              - condition: template
+                value_template: "{{ postpone_switch not in ([], none, '') and is_state(postpone_switch, 'on') }}"
+            then:
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: "{{ postpone_switch }}"
+              - stop: "Inserimento posticipato"
+          - condition: template
+            value_template: "{{ is_state(panel_entity, 'disarmed') }}"
+          - if:
+              - condition: template
+                value_template: "{{ open_inputs | trim != '' and not arm_if_open }}"
+            then:
+              - variables:
+                  evento: arming_blocked
+                  messaggio: "Allarme NON inserito: ingresso aperto ({{ open_inputs | trim }})."
+              - sequence: !input notify_actions
+              - stop: "Ingresso aperto: inserimento annullato"
+          - action: alarm_control_panel.alarm_arm_away
+            target:
+              entity_id: "{{ panel_entity }}"
+          - if:
+              - condition: template
+                value_template: "{{ notify_done }}"
+            then:
+              - variables:
+                  evento: armed
+                  messaggio: "Allarme inserito."
+              - sequence: !input notify_actions
+      # ---- morning: disarm -----------------------------------------------
+      - conditions:
+          - condition: trigger
+            id: disarm
+          - condition: template
+            value_template: "{{ disarm_enabled }}"
+          - condition: template
+            value_template: "{{ now().strftime('%a') | lower in disarm_days }}"
+          - condition: template
+            value_template: "{{ workday_entity in ([], none, '') or is_state(workday_entity, 'on') }}"
+          - condition: template
+            value_template: "{{ vacation_entity in ([], none, '') or is_state(vacation_entity, 'off') }}"
+          - condition: template
+            value_template: "{{ not is_state(panel_entity, 'disarmed') and not is_state(panel_entity, 'unavailable') }}"
+        sequence:
+          - action: elkron_mp500.scheduled_disarm
+            target:
+              entity_id: "{{ panel_entity }}"
+          - if:
+              - condition: template
+                value_template: "{{ notify_done }}"
+            then:
+              - variables:
+                  evento: disarmed
+                  messaggio: "Allarme disinserito."
+              - sequence: !input notify_actions

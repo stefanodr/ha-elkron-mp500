@@ -10,6 +10,7 @@ from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers import selector
 
 from .const import (
+    CONF_ALLOW_SCHEDULED_DISARM,
     CONF_CLEAR_DISARM_CODE,
     CONF_DISARM_CODE,
     CONF_DISARM_HASH,
@@ -215,6 +216,10 @@ class ElkronOptionsFlow(config_entries.OptionsFlow):
             vol.Optional(CONF_REFRESH, default=False): bool,
             vol.Optional(CONF_DISARM_CODE): _PASSWORD,
             vol.Optional(CONF_CLEAR_DISARM_CODE, default=False): bool,
+            vol.Optional(
+                CONF_ALLOW_SCHEDULED_DISARM,
+                default=entry.options.get(CONF_ALLOW_SCHEDULED_DISARM, False),
+            ): bool,
         }
         for i in range(1, count + 1):
             schema[
@@ -306,6 +311,7 @@ class ElkronOptionsFlow(config_entries.OptionsFlow):
             CONF_SCAN_INTERVAL: user_input[CONF_SCAN_INTERVAL],
             CONF_NAMES: names,
             CONF_TYPES: types,
+            CONF_ALLOW_SCHEDULED_DISARM: bool(user_input.get(CONF_ALLOW_SCHEDULED_DISARM)),
         }
         if structure:
             options[CONF_STRUCTURE] = structure

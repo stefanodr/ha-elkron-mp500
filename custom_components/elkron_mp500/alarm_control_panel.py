@@ -18,7 +18,13 @@ from homeassistant.helpers import entity_platform
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import ALARM_ENTITY_ID, CONF_DISARM_HASH, CONF_DISARM_SALT, DOMAIN
+from .const import (
+    ALARM_ENTITY_ID,
+    CONF_ALLOW_SCHEDULED_DISARM,
+    CONF_DISARM_HASH,
+    CONF_DISARM_SALT,
+    DOMAIN,
+)
 from .disarm_code import AttemptLimiter, verify_code
 from .protocol import STATE_ARMED, STATE_DISARMED
 
@@ -42,6 +48,10 @@ async def async_setup_entry(
         "keypad_press", {vol.Required("key"): vol.In(list(KEYPAD_KEYS))}, "async_keypad_press"
     )
     platform.async_register_entity_service("keypad_submit", {}, "async_keypad_submit")
+    # Disarm without the code, for automations (for example a morning schedule).
+    # It exists as a separate service on purpose: alarm_control_panel.alarm_disarm,
+    # the dashboard keypad and voice assistants keep asking for the code.
+    platform.async_register_entity_service("scheduled_disarm", {}, "async_scheduled_disarm")
 
 
 class ElkronAlarmPanel(CoordinatorEntity, AlarmControlPanelEntity):
@@ -146,6 +156,16 @@ class ElkronAlarmPanel(CoordinatorEntity, AlarmControlPanelEntity):
 
     async def async_alarm_disarm(self, code=None) -> None:
         await self._check_disarm_code(code)
+        await self._async_command("Disinserimento", self._client.disarm)
+
+    async def async_scheduled_disarm(self) -> None:
+        """Disarm without a code; refused unless enabled in the options."""
+        if not self._entry.options.get(CONF_ALLOW_SCHEDULED_DISARM, False):
+            raise ServiceValidationError(
+                "Disinserimento senza codice non abilitato: attivalo nelle opzioni "
+                "dell'integrazione (\"Consenti il disinserimento senza codice alle automazioni\")."
+            )
+        _LOGGER.info("Disinserimento senza codice richiesto da un'automazione (scheduled_disarm)")
         await self._async_command("Disinserimento", self._client.disarm)
 
     # ---- on-screen keypad -------------------------------------------------

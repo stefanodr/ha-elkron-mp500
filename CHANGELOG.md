@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.8.0
+**English**
+- **Weekly schedule in Home Assistant.** New blueprint `schedule.yaml` (Elkron MP500 - Schedule) replaces the panel's time programmer: it arms in the evening (default 23:45, only if the alarm is disarmed), with an optional warning N minutes before, a "postpone" switch, no arming when an input is open (a notification names the input, unless you allow arming anyway), and it disarms in the morning (default 07:25). Weekdays are chosen separately for arming and disarming; an optional workday sensor skips holiday mornings and an optional "vacation" switch keeps the alarm armed. Notification boxes work like the other blueprints. Turn off the panel's own programmer so the two do not overlap.
+- **Disarming without a code, for automations only.** New option "Allow disarming without a code from automations" (off by default) enables the service `elkron_mp500.scheduled_disarm`, used by the blueprint for the morning disarm. Anyone who can run automations or scripts can then disarm. The dashboard keypad, `alarm_control_panel.alarm_disarm` and voice assistants keep asking for the code. With the option off the service is refused.
+- Not included yet: disarming single sectors (for example only the outdoor EIR while on holiday). It needs a capture of the panel's partial arm/disarm commands first.
+
+**Italiano**
+- **Orario settimanale in Home Assistant.** Nuovo blueprint `schedule.yaml` (Elkron MP500 - Schedule) che sostituisce il programmatore orario della centrale: inserisce la sera (di default 23:45, solo se l'allarme è disinserito), con avviso facoltativo N minuti prima, interruttore "posticipa", nessun inserimento se un ingresso è aperto (una notifica indica l'ingresso, a meno che tu non consenta di inserire comunque) e disinserisce la mattina (di default 07:25). I giorni si scelgono separatamente per inserimento e disinserimento; un sensore giorni lavorativi facoltativo salta le mattine festive e un interruttore "vacanza" facoltativo lascia l'allarme inserito. I box di notifica funzionano come negli altri blueprint. Spegni il programmatore orario della centrale perché i due non si sovrappongano.
+- **Disinserimento senza codice, solo per le automazioni.** Nuova opzione "Consenti il disinserimento senza codice alle automazioni" (spenta di default) che abilita il servizio `elkron_mp500.scheduled_disarm`, usato dal blueprint per il disinserimento del mattino. Chi può eseguire automazioni o script potrà quindi disinserire. Il tastierino della card, `alarm_control_panel.alarm_disarm` e gli assistenti vocali continuano a chiedere il codice. Con l'opzione spenta il servizio viene rifiutato.
+- Non ancora incluso: il disinserimento dei singoli settori (per esempio solo l'EIR esterno quando sei in vacanza). Servono prima una cattura dei comandi di inserimento/disinserimento parziale della centrale.
+
 ## 1.7.3
 **English**
 - **Extra logins are now measured.** The integration counts how many times it has started (Home Assistant restarts and reloads, one login each) and shows the logins beyond those as `sensor.elkron_mp500_login_extra` (diagnostic). It should stay close to zero; a value that keeps growing means the session is being dropped and reopened. The connection switch has the new attributes `avvii` and `login_extra` next to `login_totali`.

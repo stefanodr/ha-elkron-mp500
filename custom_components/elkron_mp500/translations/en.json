@@ -31,7 +31,7 @@
     "step": {
       "init": {
         "title": "Elkron MP500",
-        "description": "Polling interval (from 1 s). To re-read names and sectors from the panel tick \"Re-read names\" and enter the Web Server user and password (they are not stored): hand-typed names are replaced by the panel's. Name and type of each input stay editable; the type decides whether you read Open/Closed or Detected. You choose the disarm code here, in Home Assistant: it is not a panel code. When set, Home Assistant asks for it before disarming; arming stays code-free.",
+        "description": "Polling interval (from 1 s). To re-read names and sectors from the panel tick \"Re-read names\" and enter the Web Server user and password (they are not stored): hand-typed names are replaced by the panel's. Name and type of each input stay editable; the type decides whether you read Open/Closed or Detected. You choose the disarm code here, in Home Assistant: it is not a panel code. When set, Home Assistant asks for it before disarming; arming stays code-free. \"Allow disarming without a code from automations\" enables the service elkron_mp500.scheduled_disarm (used by the schedule blueprint): anyone who can run automations or scripts can then disarm; the dashboard keypad, alarm_disarm and voice assistants still ask for the code.",
         "data": {
           "scan_interval": "Polling interval (seconds)",
           "name_1": "Input 1 name",
@@ -70,7 +70,8 @@
           "web_password": "Web Server password (only to re-read names, not stored)",
           "refresh_structure": "Reread names from the panel",
           "disarm_code": "Disarm code (6 digits, optional: empty = unchanged)",
-          "clear_disarm_code": "Remove the disarm code"
+          "clear_disarm_code": "Remove the disarm code",
+          "allow_scheduled_disarm": "Allow disarming without a code from automations"
         }
       }
     },

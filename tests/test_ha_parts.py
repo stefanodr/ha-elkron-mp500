@@ -313,7 +313,7 @@ async def main():
     flow = new_flow()
     form = await flow.async_step_init()
     keys = [str(k) for k in form["data_schema"].schema]
-    expected = ["scan_interval", "web_user", "web_password", "refresh_structure", "disarm_code", "clear_disarm_code"] + [
+    expected = ["scan_interval", "web_user", "web_password", "refresh_structure", "disarm_code", "clear_disarm_code", "allow_scheduled_disarm"] + [
         k for i in range(1, 10) for k in (f"name_{i}", f"type_{i}")
     ]
     assert keys == expected, keys
@@ -321,7 +321,10 @@ async def main():
     # plain save: no web call, names kept, structure untouched
     validated = form["data_schema"]({"scan_interval": "30", "name_7": "Porta blindata", "type_7": "door"})
     result = await flow.async_step_init(validated)
-    assert result["data"] == {"scan_interval": 30, "names": {"7": "Porta blindata"}, "types": {"7": "door"}}, result
+    assert result["data"] == {"scan_interval": 30, "names": {"7": "Porta blindata"}, "types": {"7": "door"}, "allow_scheduled_disarm": False}, result
+    v2 = form["data_schema"]({"scan_interval": "30", "allow_scheduled_disarm": True})
+    r2 = await new_flow().async_step_init(v2)
+    assert r2["data"]["allow_scheduled_disarm"] is True, r2
 
     # refresh: panel names replace the manual ones and the structure is stored
     async def ok_fetch(host, user, pwd, timeout=8.0):
@@ -585,3 +588,32 @@ async def _no_leak():
     print("no login left open after a failed bootstrap: OK")
 
 _a.run(_no_leak())
+
+
+# scheduled_disarm: refused unless the option is on; works without a code
+async def _sched():
+    from custom_components.elkron_mp500.const import CONF_ALLOW_SCHEDULED_DISARM
+    client = MagicMock(); client.model = "x"; client.disarm = AsyncMock()
+    coord = MagicMock(); coord.async_request_refresh = AsyncMock(); coord.data = {}
+    s, h = hash_code("123456")
+    off = _N(entry_id="e", options={CONF_DISARM_SALT: s, CONF_DISARM_HASH: h}, data={})
+    ent = ElkronAlarmPanel(coord, client, off); ent.hass = _Hass()
+    try:
+        await ent.async_scheduled_disarm(); raise SystemExit("allowed while off")
+    except ServiceValidationError:
+        pass
+    client.disarm.assert_not_called()
+    on = _N(entry_id="e", options={CONF_DISARM_SALT: s, CONF_DISARM_HASH: h,
+                                   CONF_ALLOW_SCHEDULED_DISARM: True}, data={})
+    ent = ElkronAlarmPanel(coord, client, on); ent.hass = _Hass()
+    await ent.async_scheduled_disarm()
+    client.disarm.assert_awaited_once()
+    # the normal path still needs the code
+    try:
+        await ent.async_alarm_disarm(None); raise SystemExit("code skipped")
+    except ServiceValidationError:
+        pass
+    assert client.disarm.await_count == 1
+    print("scheduled_disarm gate: OK")
+
+_a.run(_sched())

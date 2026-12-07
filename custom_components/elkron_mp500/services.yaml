@@ -38,3 +38,13 @@ pause:
         number:
           min: 1
           max: 120
+
+scheduled_disarm:
+  name: Disinserimento senza codice
+  description: >
+    Disinserisce l'allarme senza chiedere il codice, per le automazioni (per esempio l'orario del mattino).
+    Funziona solo se è abilitato nelle opzioni dell'integrazione.
+  target:
+    entity:
+      integration: elkron_mp500
+      domain: alarm_control_panel
