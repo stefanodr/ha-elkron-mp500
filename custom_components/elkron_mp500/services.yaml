@@ -48,3 +48,43 @@ scheduled_disarm:
     entity:
       integration: elkron_mp500
       domain: alarm_control_panel
+
+arm_sectors:
+  name: Inserisci settori
+  description: >
+    Inserisce solo i settori indicati (1-8), tramite il Web Server. Richiede l'accesso utente nelle opzioni (Settori).
+  target:
+    entity:
+      integration: elkron_mp500
+      domain: alarm_control_panel
+  fields:
+    sectors:
+      name: Settori
+      description: Numeri dei settori, per esempio [7].
+      required: true
+      example: "[7]"
+      selector:
+        object:
+
+disarm_sectors:
+  name: Disinserisci settori
+  description: >
+    Disinserisce solo i settori indicati (1-8), tramite il Web Server. Chiede il codice come il disinserimento normale, se impostato.
+  target:
+    entity:
+      integration: elkron_mp500
+      domain: alarm_control_panel
+  fields:
+    sectors:
+      name: Settori
+      description: Numeri dei settori, per esempio [7].
+      required: true
+      example: "[7]"
+      selector:
+        object:
+    code:
+      name: Codice
+      description: Codice di disinserimento scelto nelle opzioni (se impostato).
+      required: false
+      selector:
+        text:

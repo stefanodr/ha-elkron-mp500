@@ -34,6 +34,7 @@ from .const import (
 )
 from .alarm import AlarmTracker
 from .schedule import ElkronScheduler
+from .sectors import SectorControl
 from .protocol import ElkronBackoffError, ElkronBusyError, ElkronPausedError, ElkronTcpClient
 
 _LOGGER = logging.getLogger(__name__)
@@ -254,7 +255,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _close_on_stop))
 
-    scheduler = ElkronScheduler(hass, entry, coordinator, client)
+    sector_control = SectorControl(hass, entry, client)
+    scheduler = ElkronScheduler(hass, entry, coordinator, client, sector_control)
     await scheduler.async_load()
     scheduler.async_start()
     entry.async_on_unload(scheduler.async_stop)
@@ -264,6 +266,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "coordinator": coordinator,
         "logins": counter,
         "scheduler": scheduler,
+        "sectors": sector_control,
     }
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

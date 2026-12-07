@@ -241,6 +241,106 @@ async def fetch_structure(host: str, user: str, password: str, timeout: float = 
     return {"sensors": sensors, "sectors": sectors}
 
 
+def password_hash(password: str) -> str:
+    """What the web page sends: md5(md5(password)) as 32 lowercase hex."""
+    return hashlib.md5(hashlib.md5(password.encode("utf-8")).hexdigest().encode("ascii")).hexdigest()
+
+
+class ElkronCodeError(ElkronAuthError):
+    """The user code (access.cgi) was refused."""
+
+
+async def _web_user_call(http, base: str, method: str, path: str, payload: dict | None = None) -> dict:
+    kwargs: dict = {}
+    if payload is not None:
+        kwargs = {
+            "data": json.dumps(payload, separators=(",", ":")),
+            "headers": {"Content-Type": "application/json; charset=utf-8"},
+        }
+    async with http.request(method, base + path, **kwargs) as response:
+        status = response.status
+        body = await response.text()
+    if status == 503:
+        raise ElkronBusyError(f"Web server occupato ({path})")
+    if status != 200:
+        raise ElkronProtocolError(f"HTTP {path}: stato {status}")
+    try:
+        result = json.loads(body)
+    except (TypeError, json.JSONDecodeError) as err:
+        raise ElkronProtocolError(f"Risposta non JSON da {path}") from err
+    if result.get("result") != "ACK":
+        if path == "/user/login.cgi":
+            raise ElkronAuthError("Utente o password del Web Server rifiutati")
+        if path == "/spweco/access.cgi":
+            raise ElkronCodeError("Codice utente rifiutato")
+        raise ElkronProtocolError(f"Comando rifiutato da {path}")
+    return result
+
+
+async def web_sectors(
+    host: str,
+    user: str,
+    pwd_hash: str,
+    code: str,
+    action: str | None = None,
+    zones: list[int] | None = None,
+    timeout: float = 10.0,
+) -> tuple[list[int], bool]:
+    """One short user session on the Web Server: read (and optionally change) the sectors.
+
+    Sequence seen in the 2026-12-07 browser capture: GET /sys/info.cgi, POST
+    /user/login.cgi, GET /spweco/detailedstates.cgi (``activezone`` = armed
+    sectors), POST /spweco/access.cgi {"code"}, POST /spweco/activate.cgi or
+    deactivate.cgi {"zone":[n,...]}, POST /user/logout.cgi.
+    ``action`` is "activate", "deactivate" or None (read only). Returns the
+    (armed sectors, executed): the armed sectors read after the command (the panel needs a few seconds) and whether a command was sent (False when the sectors were already in the wanted state).
+    The user code is only sent when a command is made.
+    """
+    base = f"http://{host}"
+    jar = aiohttp.CookieJar(unsafe=True)
+    async with aiohttp.ClientSession(
+        timeout=aiohttp.ClientTimeout(total=timeout),
+        cookie_jar=jar,
+        headers={"User-Agent": "Home Assistant Elkron MP500"},
+    ) as http:
+
+        async def call(method, path, payload=None):
+            return await _web_user_call(http, base, method, path, payload)
+
+        async def active() -> list[int]:
+            res = await call("GET", "/spweco/detailedstates.cgi")
+            return sorted(int(z) for z in (res.get("data") or {}).get("activezone", []))
+
+        await call("GET", "/sys/info.cgi")
+        await call("POST", "/user/login.cgi", {"user": user, "pwd": pwd_hash})
+        try:
+            current = await active()
+            if action is None:
+                return current, False
+            if action == "check":
+                # Credentials test: the code is verified, nothing is changed.
+                await call("POST", "/spweco/access.cgi", {"code": code})
+                return current, False
+            want = set(zones or [])
+            armed = set(current)
+            if (action == "activate" and want <= armed) or (action == "deactivate" and not (want & armed)):
+                return current, False
+            await call("POST", "/spweco/access.cgi", {"code": code})
+            await call("POST", f"/spweco/{action}.cgi", {"zone": sorted(want, reverse=True)})
+            for _ in range(8):
+                await asyncio.sleep(1.0)
+                current = await active()
+                armed = set(current)
+                if (action == "activate" and want <= armed) or (action == "deactivate" and not (want & armed)):
+                    return current, True
+            raise ElkronProtocolError(f"Stato dei settori non confermato dopo {action}: {current}")
+        finally:
+            try:
+                await call("POST", "/user/logout.cgi", {})
+            except Exception as err:  # noqa: BLE001 - logout is best effort
+                _LOGGER.debug("Logout web IT500WEB non riuscito: %r", err)
+
+
 class ElkronTcpClient:
     """IT500WEB session: captured HTTP bootstrap followed by persistent TCP."""
 
@@ -736,6 +836,22 @@ class ElkronTcpClient:
     def resume(self) -> None:
         self.paused = False
         self._retry_at = 0.0
+
+    async def run_web_session(self, coro_factory, pause_minutes: float = 2):
+        """Run a user web session while the integration's own login is released.
+
+        The panel serves one web login at a time, so the integration steps aside
+        for the few seconds it takes and reconnects afterwards. A pause the user
+        asked for is left as it is.
+        """
+        was_paused = self.paused
+        if not was_paused:
+            await self.pause(pause_minutes)
+        try:
+            return await coro_factory()
+        finally:
+            if not was_paused:
+                self.resume()
 
     async def read_state(self) -> dict:
         """Read the state over one long-lived session (login + TCP kept open).

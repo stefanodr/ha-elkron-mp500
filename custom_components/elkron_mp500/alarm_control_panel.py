@@ -14,6 +14,7 @@ from homeassistant.components.alarm_control_panel import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_platform
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -52,6 +53,14 @@ async def async_setup_entry(
     # It exists as a separate service on purpose: alarm_control_panel.alarm_disarm,
     # the dashboard keypad and voice assistants keep asking for the code.
     platform.async_register_entity_service("scheduled_disarm", {}, "async_scheduled_disarm")
+    # Single sectors, through the Web Server (needs the web access in the options).
+    sectors_schema = {vol.Required("sectors"): vol.All(cv.ensure_list, [vol.Coerce(int)])}
+    platform.async_register_entity_service("arm_sectors", sectors_schema, "async_arm_sectors")
+    platform.async_register_entity_service(
+        "disarm_sectors",
+        {**sectors_schema, vol.Optional("code"): cv.string},
+        "async_disarm_sectors",
+    )
 
 
 class ElkronAlarmPanel(CoordinatorEntity, AlarmControlPanelEntity):
@@ -89,7 +98,38 @@ class ElkronAlarmPanel(CoordinatorEntity, AlarmControlPanelEntity):
             "stato_grezzo": self.coordinator.data["global_state"].hex(" "),
             "cifre_digitate": len(self._digits),
             "ingressi_in_allarme": self.coordinator.data.get("alarm_inputs", []),
+            # Last sectors seen armed by a sector command or by a check (not polled).
+            "settori_inseriti_ultimo_noto": self._sector_control.last_zones if self._sector_control else None,
+            "settori_letti_alle": self._sector_control.last_zones_at if self._sector_control else None,
         }
+
+    @property
+    def _sector_control(self):
+        store = getattr(getattr(self, "hass", None), "data", None) or {}
+        return store.get(DOMAIN, {}).get(self._entry.entry_id, {}).get("sectors")
+
+    async def _async_sectors(self, action: str, sectors) -> None:
+        sc = self._sector_control
+        if sc is None or not sc.configured:
+            raise ServiceValidationError(
+                "Accesso utente al Web Server non configurato: inseriscilo nelle opzioni (Settori)."
+            )
+        try:
+            await sc.async_command(action, sectors)
+        except ValueError as err:
+            raise ServiceValidationError(f"Settori non validi: {err}") from err
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Comando settori %s non riuscito: %s", action, err, exc_info=True)
+            raise HomeAssistantError(f"Comando settori non riuscito: {err}") from err
+        finally:
+            await self.coordinator.async_request_refresh()
+
+    async def async_arm_sectors(self, sectors) -> None:
+        await self._async_sectors("arm", sectors)
+
+    async def async_disarm_sectors(self, sectors, code=None) -> None:
+        await self._check_disarm_code(code)
+        await self._async_sectors("disarm", sectors)
 
     @property
     def state(self) -> AlarmControlPanelState:

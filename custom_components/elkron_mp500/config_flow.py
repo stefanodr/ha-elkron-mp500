@@ -18,7 +18,11 @@ from .const import (
     CONF_NAMES,
     CONF_PLANT_ID,
     CONF_PORT,
+    CONF_CLEAR_SECTOR_ACCESS,
     CONF_REFRESH,
+    CONF_SECTOR_CODE,
+    CONF_SECTOR_PWD_HASH,
+    CONF_SECTOR_USER,
     CONF_SCAN_INTERVAL,
     CONF_STRUCTURE,
     CONF_TECH_CODE,
@@ -42,8 +46,11 @@ from .schedule import ACTION_ARM, ACTIONS, DAYS, describe
 from .protocol import (
     ElkronAuthError,
     ElkronBusyError,
+    ElkronCodeError,
     ElkronTcpClient,
     fetch_structure,
+    password_hash,
+    web_sectors,
     valid_plant_id,
     valid_tech_code,
 )
@@ -236,7 +243,7 @@ class ElkronOptionsFlow(config_entries.OptionsFlow):
         )
 
     async def async_step_init(self, user_input=None) -> FlowResult:
-        return self.async_show_menu(step_id="init", menu_options=["settings", "schedule"])
+        return self.async_show_menu(step_id="init", menu_options=["settings", "sectors", "schedule"])
 
     async def async_step_settings(self, user_input=None) -> FlowResult:
         entry = self.config_entry
@@ -320,6 +327,14 @@ class ElkronOptionsFlow(config_entries.OptionsFlow):
         if structure:
             options[CONF_STRUCTURE] = structure
         options.update(disarm)
+        # Sector access is edited in its own step: keep it here.
+        options.update(
+            {
+                k: entry.options[k]
+                for k in (CONF_SECTOR_USER, CONF_SECTOR_PWD_HASH, CONF_SECTOR_CODE)
+                if k in entry.options
+            }
+        )
         return self.async_create_entry(title="", data=options)
 
     # ---- weekly schedule ----------------------------------------------------
@@ -393,6 +408,10 @@ class ElkronOptionsFlow(config_entries.OptionsFlow):
     async def _save_slot(self, user_input: dict, slot_id: str | None, step: str) -> FlowResult:
         sched = self._scheduler()
         raw = dict(user_input, id=slot_id)
+        if raw.get("sectors"):
+            sc = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id, {}).get("sectors")
+            if sc is None or not sc.configured:
+                return self._slot_form(step, user_input, {"base": "sectors_need_access"})
         try:
             await sched.async_upsert(raw)
         except ValueError as err:
@@ -440,4 +459,66 @@ class ElkronOptionsFlow(config_entries.OptionsFlow):
             return await self.async_step_schedule()
         return self.async_show_form(
             step_id="slot_delete", data_schema=self._pick_schema(sched)
+        )
+
+    # ---- sector access (Web Server user) -------------------------------------
+    def _sectors_form(self, defaults: dict, errors: dict | None = None) -> FlowResult:
+        schema = vol.Schema(
+            {
+                vol.Optional(
+                    CONF_SECTOR_USER, description={"suggested_value": defaults.get(CONF_SECTOR_USER, "")}
+                ): str,
+                vol.Optional("sector_password"): _PASSWORD,
+                vol.Optional(CONF_SECTOR_CODE): _PASSWORD,
+                vol.Optional(CONF_CLEAR_SECTOR_ACCESS, default=False): bool,
+            }
+        )
+        return self.async_show_form(step_id="sectors", data_schema=schema, errors=errors or {})
+
+    async def async_step_sectors(self, user_input=None) -> FlowResult:
+        entry = self.config_entry
+        opts = entry.options
+        if user_input is None:
+            return self._sectors_form({CONF_SECTOR_USER: opts.get(CONF_SECTOR_USER, "")})
+        base = {
+            k: v
+            for k, v in opts.items()
+            if k not in (CONF_SECTOR_USER, CONF_SECTOR_PWD_HASH, CONF_SECTOR_CODE)
+        }
+        if user_input.get(CONF_CLEAR_SECTOR_ACCESS):
+            return self.async_create_entry(title="", data=base)
+        user = (user_input.get(CONF_SECTOR_USER) or "").strip()
+        password = user_input.get("sector_password") or ""
+        code = (user_input.get(CONF_SECTOR_CODE) or opts.get(CONF_SECTOR_CODE) or "").strip()
+        pwd_hash = password_hash(password) if password else opts.get(CONF_SECTOR_PWD_HASH, "")
+        if not (user and pwd_hash and code):
+            return self._sectors_form({CONF_SECTOR_USER: user}, {"base": "sector_access_incomplete"})
+        # Test it now: login, user code and read of the sectors (nothing is changed).
+        client = self.hass.data.get(DOMAIN, {}).get(entry.entry_id, {}).get("client")
+        host = entry.data[CONF_HOST]
+
+        async def _check():
+            return await web_sectors(host, user, pwd_hash, code, "check")
+
+        try:
+            if client is not None:
+                await client.run_web_session(_check)
+            else:
+                await _check()
+        except ElkronBusyError:
+            error = "web_busy"
+        except ElkronCodeError:
+            error = "sector_code_rejected"
+        except ElkronAuthError:
+            error = "web_login_failed"
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Prova accesso utente Web Server fallita su %s: %r", host, err)
+            error = "web_failed"
+        else:
+            error = None
+        if error:
+            return self._sectors_form({CONF_SECTOR_USER: user}, {"base": error})
+        return self.async_create_entry(
+            title="",
+            data={**base, CONF_SECTOR_USER: user, CONF_SECTOR_PWD_HASH: pwd_hash, CONF_SECTOR_CODE: code},
         )

@@ -79,12 +79,13 @@
         "description": "What do you want to change?",
         "menu_options": {
           "settings": "Settings (polling, names, disarm code)",
-          "schedule": "Weekly schedule (arm / disarm)"
+          "schedule": "Weekly schedule (arm / disarm)",
+          "sectors": "Sectors access (to arm / disarm single sectors)"
         }
       },
       "schedule": {
         "title": "Weekly schedule",
-        "description": "Slots, run by Home Assistant like the panel's programmer (turn the panel's own programmer off):\n\n{fasce}\n\nSwitch the whole schedule off with switch.elkron_mp500_programmazione (e.g. on holiday). Disarming slots need \"Allow disarming without a code from automations\" in Settings. A run missed because Home Assistant was off is not made up. Sectors: partial arm/disarm is not supported yet, so leave Sectors empty (all sectors).",
+        "description": "Slots, run by Home Assistant like the panel's programmer (turn the panel's own programmer off):\n\n{fasce}\n\nSwitch the whole schedule off with switch.elkron_mp500_programmazione (e.g. on holiday). Disarming slots need \"Allow disarming without a code from automations\" in Settings. A run missed because Home Assistant was off is not made up. Sectors: leave empty for the whole system (TCP channel); choose sectors to use the Web Server (needs 'Sectors access').",
         "menu_options": {
           "slot_add": "Add a slot",
           "slot_edit": "Edit a slot",
@@ -127,6 +128,16 @@
         "data": {
           "slot": "Choose the slot"
         }
+      },
+      "sectors": {
+        "title": "Sectors access",
+        "description": "Single sectors are armed and disarmed through the Web Server, so the integration needs a Web Server user, its password and your 6-digit user code (the one you type on the Web Server page). The password is stored only as the hash the page itself sends, the code as typed: both stay in this Home Assistant. They are checked now (nothing is changed on the panel). Leave the password and code empty to keep the saved ones. Each sector command releases the integration's panel connection for a few seconds, then reconnects.",
+        "data": {
+          "sector_user": "Web Server user",
+          "sector_password": "Web Server password (empty = keep)",
+          "sector_code": "User code (empty = keep)",
+          "clear_sector_access": "Remove the saved access"
+        }
       }
     },
     "error": {
@@ -143,8 +154,11 @@
       "invalid_time": "Invalid time.",
       "no_days": "Choose at least one day.",
       "invalid_action": "Invalid action.",
-      "sectors_not_supported": "Partial sectors are not supported yet: leave Sectors empty.",
-      "too_many_slots": "Too many slots."
+      "too_many_slots": "Too many slots.",
+      "sector_access_incomplete": "Enter user, password and code.",
+      "sector_code_rejected": "The panel refused the user code.",
+      "sectors_need_access": "To use sectors, first enter the access in 'Sectors access'.",
+      "invalid_sectors": "Invalid sectors."
     },
     "abort": {
       "schedule_unavailable": "Schedule not available."

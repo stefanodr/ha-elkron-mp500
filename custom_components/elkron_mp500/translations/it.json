@@ -79,12 +79,13 @@
         "description": "Cosa vuoi modificare?",
         "menu_options": {
           "settings": "Impostazioni (lettura, nomi, codice di disinserimento)",
-          "schedule": "Programmazione settimanale (inserimento / disinserimento)"
+          "schedule": "Programmazione settimanale (inserimento / disinserimento)",
+          "sectors": "Accesso ai settori (per inserire / disinserire singoli settori)"
         }
       },
       "schedule": {
         "title": "Programmazione settimanale",
-        "description": "Fasce eseguite da Home Assistant come il programmatore della centrale (spegni quello della centrale):\n\n{fasce}\n\nPuoi spegnere tutta la programmazione con switch.elkron_mp500_programmazione (es. in vacanza). Le fasce di disinserimento richiedono \"Consenti il disinserimento senza codice alle automazioni\" nelle Impostazioni. Un'esecuzione persa perché Home Assistant era spento non viene recuperata. Settori: l'inserimento/disinserimento parziale non è ancora supportato, quindi lascia Settori vuoto (tutti i settori).",
+        "description": "Fasce eseguite da Home Assistant come il programmatore della centrale (spegni quello della centrale):\n\n{fasce}\n\nPuoi spegnere tutta la programmazione con switch.elkron_mp500_programmazione (es. in vacanza). Le fasce di disinserimento richiedono \"Consenti il disinserimento senza codice alle automazioni\" nelle Impostazioni. Un'esecuzione persa perché Home Assistant era spento non viene recuperata. Settori: vuoto = tutto l'impianto (canale TCP); scegli dei settori per usare il Web Server (serve 'Accesso ai settori').",
         "menu_options": {
           "slot_add": "Aggiungi una fascia",
           "slot_edit": "Modifica una fascia",
@@ -127,6 +128,16 @@
         "data": {
           "slot": "Scegli la fascia"
         }
+      },
+      "sectors": {
+        "title": "Accesso ai settori",
+        "description": "I singoli settori si inseriscono e disinseriscono tramite il Web Server, quindi l'integrazione ha bisogno di un utente del Web Server, della sua password e del tuo codice utente a 6 cifre (quello che digiti nella pagina del Web Server). La password è salvata solo come hash, quello che invia la pagina stessa, il codice come digitato: restano entrambi in questo Home Assistant. Vengono verificati subito (sulla centrale non cambia nulla). Lascia vuoti password e codice per tenere quelli salvati. Ogni comando sui settori libera per qualche secondo la connessione dell'integrazione alla centrale, poi si ricollega.",
+        "data": {
+          "sector_user": "Utente Web Server",
+          "sector_password": "Password Web Server (vuoto = tieni)",
+          "sector_code": "Codice utente (vuoto = tieni)",
+          "clear_sector_access": "Rimuovi l'accesso salvato"
+        }
       }
     },
     "error": {
@@ -143,8 +154,11 @@
       "invalid_time": "Orario non valido.",
       "no_days": "Scegli almeno un giorno.",
       "invalid_action": "Azione non valida.",
-      "sectors_not_supported": "I settori parziali non sono ancora supportati: lascia Settori vuoto.",
-      "too_many_slots": "Troppe fasce."
+      "too_many_slots": "Troppe fasce.",
+      "sector_access_incomplete": "Inserisci utente, password e codice.",
+      "sector_code_rejected": "La centrale ha rifiutato il codice utente.",
+      "sectors_need_access": "Per usare i settori inserisci prima l'accesso in 'Accesso ai settori'.",
+      "invalid_sectors": "Settori non validi."
     },
     "abort": {
       "schedule_unavailable": "Programmazione non disponibile."

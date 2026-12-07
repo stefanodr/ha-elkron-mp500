@@ -4,9 +4,9 @@ The slots live in a Home Assistant Store (editing them does not reload the
 integration, which would cost a login on the panel). Each slot: days, time,
 action (arm / disarm) and sectors.
 
-Sectors: the panel's partial arm/disarm commands are not known yet, so a slot
-can only act on all sectors for now (``sectors`` empty). The field is kept in
-the model so the slots will not need to be re-entered once partial commands exist.
+Sectors: a slot with no sectors arms/disarms everything over the TCP channel.
+A slot with sectors uses the Web Server (see ``sectors.py``), which needs the
+web user, password and code in the options.
 """
 from __future__ import annotations
 
@@ -62,10 +62,12 @@ def normalize_slot(raw: dict) -> dict:
     action = raw.get("action")
     if action not in ACTIONS:
         raise ValueError("invalid_action")
-    sectors = sorted({int(s) for s in (raw.get("sectors") or [])})
-    if sectors:
-        # Partial commands are not known yet: refuse instead of acting on everything.
-        raise ValueError("sectors_not_supported")
+    try:
+        sectors = sorted({int(s) for s in (raw.get("sectors") or [])})
+    except (TypeError, ValueError):
+        raise ValueError("invalid_sectors") from None
+    if any(n < 1 or n > 8 for n in sectors):
+        raise ValueError("invalid_sectors")
     return {
         "id": raw.get("id") or uuid.uuid4().hex[:8],
         "name": (raw.get("name") or "").strip(),
@@ -90,17 +92,19 @@ def describe(slot: dict) -> str:
     days = ",".join(slot["days"]) if len(slot["days"]) < 7 else "ogni giorno"
     state = "" if slot.get("enabled", True) else " [disattivata]"
     name = f" «{slot['name']}»" if slot.get("name") else ""
-    return f"{slot['time']} {label} ({days}){name}{state}"
+    sect = f" settori {','.join(str(n) for n in slot['sectors'])}" if slot.get("sectors") else ""
+    return f"{slot['time']} {label}{sect} ({days}){name}{state}"
 
 
 class ElkronScheduler:
     """Loads the slots and runs them each minute."""
 
-    def __init__(self, hass: HomeAssistant, entry, coordinator, client) -> None:
+    def __init__(self, hass: HomeAssistant, entry, coordinator, client, sector_control=None) -> None:
         self.hass = hass
         self._entry = entry
         self._coordinator = coordinator
         self._client = client
+        self._sector_control = sector_control
         self._store = Store(hass, 1, f"{DOMAIN}_schedule_{entry.entry_id}")
         self.slots: list[dict] = []
         self.enabled = True
@@ -200,10 +204,13 @@ class ElkronScheduler:
         for slot in due:
             self.hass.async_create_task(self.async_run(slot))
 
-    def _open_inputs(self) -> list[str]:
+    def _open_inputs(self, sectors: list[int] | None = None) -> list[str]:
         data = self._coordinator.data or {}
+        sensors = (self._entry.options.get("structure") or {}).get("sensors") or {}
         names = []
         for i, state in enumerate(data.get("inputs", []), start=1):
+            if sectors and str(i) in sensors and not set(sensors[str(i)].get("sectors", [])) & set(sectors):
+                continue  # this input belongs to other sectors
             if state & 0x02:
                 st = self.hass.states.get(input_entity_id(i))
                 names.append((st.name if st else None) or f"Ingresso {i}")
@@ -253,11 +260,28 @@ class ElkronScheduler:
         self._notify()
         return result
 
+    async def _execute_sectors(self, slot: dict):
+        sc = self._sector_control
+        if sc is None or not sc.configured:
+            return FAILED, "accesso utente al Web Server non configurato (opzioni → Settori)"
+        sectors = slot["sectors"]
+        if slot["action"] == ACTION_ARM:
+            open_inputs = self._open_inputs(sectors)
+            if open_inputs and not slot.get("arm_if_open"):
+                return SKIPPED_OPEN, open_inputs
+        elif not self._entry.options.get(CONF_ALLOW_SCHEDULED_DISARM, False):
+            return SKIPPED_NO_CODE_OPTION, None
+        _, executed = await sc.async_command(slot["action"], sectors)
+        await self._coordinator.async_request_refresh()
+        return (DONE if executed else SKIPPED_STATE), None
+
     async def _execute(self, slot: dict):
         if not self.enabled:
             return SKIPPED_OFF, None
         armed = self._is_armed()
         try:
+            if slot.get("sectors"):
+                return await self._execute_sectors(slot)
             if slot["action"] == ACTION_ARM:
                 if armed is False or armed is None:
                     open_inputs = self._open_inputs()

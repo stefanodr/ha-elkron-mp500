@@ -90,6 +90,10 @@ class FakePanel:
         self.strict_cookie = False  # clogin answers 404 for an unknown/missing TRACKID
         self.forget_cookies_once = False  # forget every cookie right before the next clogin
         self.mode_delay = 0.0  # seconds before answering /sys/mode.cgi
+        self.active_zones = set()  # sectors armed (web API "activezone")
+        self.user_code = "123456"
+        self.access_ok = False  # set by access.cgi, cleared by login.cgi
+        self.sector_cmds = []
 
     async def http(self, request):
         path = request.path
@@ -117,6 +121,25 @@ class FakePanel:
             body["data"] = {"authlevel": 1, "userid": -1, "username": "..."}
         if path == "/spweco/plantstructure.cgi":
             body["data"] = STRUCT
+        if path == "/user/login.cgi":
+            self.access_ok = False
+        if path == "/spweco/detailedstates.cgi":
+            body["data"] = {"activezone": sorted(self.active_zones), "sensorstate": [], "zonestate": []}
+        if path == "/spweco/access.cgi":
+            code = (await request.json()).get("code")
+            if code != self.user_code:
+                return web.json_response({"result": "NAK", "title": path})
+            self.access_ok = True
+            body["data"] = {"authlevel": 2, "userid": 3, "username": "X"}
+        if path in ("/spweco/activate.cgi", "/spweco/deactivate.cgi"):
+            zones = (await request.json()).get("zone")
+            if not self.access_ok:
+                return web.json_response({"result": "NAK", "title": path})
+            self.sector_cmds.append((path.split("/")[-1][:-4], zones))
+            if path.endswith("/activate.cgi"):
+                self.active_zones |= set(zones)
+            else:
+                self.active_zones -= set(zones)
         if path == "/sys/info.cgi":
             body["data"] = {"cmodel": "ELKRON - MP500/8", "sysmode": 1}
         if path == "/user/clogin.cgi":
@@ -327,6 +350,40 @@ async def main():
         else:
             raise AssertionError("503 must raise ElkronBusyError")
         panel.busy = False
+
+        # Sectors through the web user session.
+        sleep_real = asyncio.sleep
+        async def quick(_t): await sleep_real(0)
+        proto.asyncio.sleep = quick
+        panel.active_zones = {1, 2, 3, 4, 5, 6, 7, 8}
+        zones, ex = await proto.web_sectors("127.0.0.1", "u", DBL, "123456")
+        assert zones == [1, 2, 3, 4, 5, 6, 7, 8] and ex is False and panel.sector_cmds == []
+        zones, ex = await proto.web_sectors("127.0.0.1", "u", DBL, "123456", "deactivate", [7])
+        assert zones == [1, 2, 3, 4, 5, 6, 8] and ex is True and panel.sector_cmds[-1] == ("deactivate", [7]), panel.sector_cmds
+        assert panel.http_paths[-1] == "/user/logout.cgi"
+        zones, ex = await proto.web_sectors("127.0.0.1", "u", DBL, "123456", "deactivate", [7])
+        assert ex is False and len(panel.sector_cmds) == 1  # already disarmed: nothing sent
+        zones, ex = await proto.web_sectors("127.0.0.1", "u", DBL, "123456", "activate", [7, 1])
+        assert ex is True and panel.active_zones == {1, 2, 3, 4, 5, 6, 7, 8}
+        zones, ex = await proto.web_sectors("127.0.0.1", "u", DBL, "123456", "activate", [7, 1])
+        assert ex is False  # all armed already: nothing sent
+        await proto.web_sectors("127.0.0.1", "u", DBL, "123456", "deactivate", [8, 7])
+        assert panel.sector_cmds[-1] == ("deactivate", [8, 7]), panel.sector_cmds[-1]
+        try:
+            await proto.web_sectors("127.0.0.1", "u", DBL, "999999", "activate", [7])
+        except proto.ElkronCodeError:
+            assert panel.http_paths[-1] == "/user/logout.cgi"  # logs out even on a wrong code
+        else:
+            raise AssertionError("wrong user code must raise ElkronCodeError")
+        zones, ex = await proto.web_sectors("127.0.0.1", "u", DBL, "123456", "check")
+        assert ex is False and panel.active_zones == {1, 2, 3, 4, 5, 6}
+        try:
+            await proto.web_sectors("127.0.0.1", "u", DBL, "999999", "check"); raise AssertionError("code")
+        except proto.ElkronCodeError:
+            pass
+        assert proto.password_hash("p") == DBL
+        print("web_sectors (read, deactivate, activate, no-op, wrong code, check): OK")
+        proto.asyncio.sleep = sleep_real
 
         # Other plant/technical code: the panel's codes are used, the right frame is sent.
         panel.declared = None

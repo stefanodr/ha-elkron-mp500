@@ -156,7 +156,7 @@ async def main():
     coordinator.data = {"inputs": [0] * 9, "global_state": b"\x00\x00"}
     panel = alarm_control_panel.ElkronAlarmPanel(coordinator, client, SimpleNamespace(entry_id="e1"))
     assert panel.entity_id == "alarm_control_panel.elkron_mp500_sistema"
-    assert panel.extra_state_attributes == {"sessioni_aperte": 3, "connessione_in_pausa": False, "stato_grezzo": "00 00", "cifre_digitate": 0, "ingressi_in_allarme": []}
+    assert panel.extra_state_attributes == {"sessioni_aperte": 3, "connessione_in_pausa": False, "stato_grezzo": "00 00", "cifre_digitate": 0, "ingressi_in_allarme": [], "settori_inseriti_ultimo_noto": None, "settori_letti_alle": None}
     A = alarm_control_panel.AlarmControlPanelState
     assert panel.state == A.DISARMED
     coordinator.data["global_state"] = b"\xff\x00"
@@ -628,7 +628,7 @@ assert S.valid_time("24:00") is None and S.valid_time("x") is None
 for bad, key in (({"time": "9", "days": ["mon"], "action": "arm"}, "invalid_time"),
                  ({"time": "9:00", "days": [], "action": "arm"}, "no_days"),
                  ({"time": "9:00", "days": ["mon"], "action": "x"}, "invalid_action"),
-                 ({"time": "9:00", "days": ["mon"], "action": "arm", "sectors": ["7"]}, "sectors_not_supported")):
+                 ({"time": "9:00", "days": ["mon"], "action": "arm", "sectors": ["9"]}, "invalid_sectors")):
     try:
         S.normalize_slot(bad); raise SystemExit("accepted " + key)
     except ValueError as e:
@@ -698,7 +698,7 @@ async def _sched_flow():
     flow.handler = "e1"
     type(flow).config_entry = property(lambda self: _N(entry_id="e1", options={}, data={}))
     menu = await flow.async_step_init()
-    assert menu["type"] == "menu" and menu["menu_options"] == ["settings", "schedule"], menu
+    assert menu["type"] == "menu" and menu["menu_options"] == ["settings", "sectors", "schedule"], menu
     m = await flow.async_step_schedule()
     assert m["menu_options"] == ["slot_add", "schedule_done"]
     form = await flow.async_step_slot_add()
@@ -708,7 +708,7 @@ async def _sched_flow():
     assert res["type"] == "menu" and len(fs.slots) == 1 and fs.slots[0]["time"] == "07:25", res
     assert "07:25 Disinserisci" in res["description_placeholders"]["fasce"]
     bad = await flow.async_step_slot_add(dict(ok, sectors=["7"]))
-    assert bad["type"] == "form" and bad["errors"] == {"base": "sectors_not_supported"}, bad
+    assert bad["type"] == "form" and bad["errors"] == {"base": "sectors_need_access"}, bad
     sid = fs.slots[0]["id"]
     ed = await flow.async_step_slot_edit({"slot": sid}); assert ed["step_id"] == "slot_edit_form"
     await flow.async_step_slot_edit_form(dict(ok, time="08:00"))
@@ -719,3 +719,158 @@ async def _sched_flow():
     print("schedule options flow: OK")
 
 _a.run(_sched_flow())
+
+
+# ---- sectors: control, schedule slots, options step, services ----------------
+from custom_components.elkron_mp500 import sectors as SEC
+from custom_components.elkron_mp500.const import CONF_SECTOR_USER, CONF_SECTOR_PWD_HASH, CONF_SECTOR_CODE
+
+assert S.normalize_slot({"time": "23:45", "days": ["mon"], "action": "arm", "sectors": ["7", 7, 1]})["sectors"] == [1, 7]
+assert SEC.clean_zones(["7", 1]) == [1, 7]
+for bad in ([], [0], [9], None):
+    try:
+        SEC.clean_zones(bad); raise SystemExit("accepted")
+    except ValueError:
+        pass
+
+
+async def _sectors():
+    calls = []
+
+    async def fake_web(host, user, pwd, code, action=None, zones=None, timeout=10.0):
+        calls.append((host, user, pwd, code, action, zones))
+        return [1, 2, 3, 4, 5, 6, 8], True
+
+    SEC.web_sectors = fake_web
+    sessions = []
+
+    class Client:
+        host = "1.2.3.4"
+        async def run_web_session(self, factory):
+            sessions.append("in"); r = await factory(); sessions.append("out"); return r
+    entry = _N(entry_id="e", options={}, data={}, )
+    hass = _N(data={})
+    sc = SEC.SectorControl(hass, entry, Client())
+    assert not sc.configured
+    try:
+        await sc.async_command("disarm", [7]); raise SystemExit("no access error")
+    except SEC.SectorAccessMissing:
+        pass
+    entry.options = {CONF_SECTOR_USER: "u", CONF_SECTOR_PWD_HASH: "h", CONF_SECTOR_CODE: "123456"}
+    assert sc.configured
+    zones, ex = await sc.async_command("disarm", [7])
+    assert calls[-1] == ("1.2.3.4", "u", "h", "123456", "deactivate", [7]) and ex and sc.last_zones == zones
+    await sc.async_command("arm", ["7"]); assert calls[-1][4] == "activate"
+    assert sessions == ["in", "out", "in", "out"]
+
+    # schedule slots with sectors
+    from types import SimpleNamespace
+    coord = MagicMock(); coord.async_request_refresh = AsyncMock()
+    structure = {"sensors": {"1": {"name": "A", "sectors": [1]}, "7": {"name": "Porta", "sectors": [7]}, "9": {"name": "Eir", "sectors": [7]}}}
+    entry.options = dict(entry.options, structure=structure)
+    coord.data = {"global_state": b"\xff\x00", "inputs": [2, 0, 0, 0, 0, 0, 0, 0, 0]}  # only input 1 open
+    fired = []
+    h = _N(data={}, config=_N(config_dir="/tmp"), loop=None, states=_N(get=lambda e: None), bus=_N(async_fire=lambda ev, d: fired.append(d)))
+    sch = S.ElkronScheduler(h, entry, coord, Client(), sc)
+    arm7 = S.normalize_slot({"time": "23:45", "days": list(S.DAYS), "action": "arm", "sectors": [7]})
+    dis7 = S.normalize_slot({"time": "7:25", "days": list(S.DAYS), "action": "disarm", "sectors": [7]})
+    assert "settori 7" in S.describe(arm7)
+    # open input 1 is in another sector: arming sector 7 is not blocked
+    assert await sch.async_run(arm7) == S.DONE and calls[-1][4:] == ("activate", [7])
+    # input 9 (sector 7) open: blocked
+    coord.data["inputs"] = [0] * 6 + [0, 0, 2]
+    assert await sch.async_run(arm7) == S.SKIPPED_OPEN and fired[-1]["open_inputs"] == ["Ingresso 9"]
+    # disarm needs the no-code option
+    assert await sch.async_run(dis7) == S.SKIPPED_NO_CODE_OPTION
+    entry.options[const.CONF_ALLOW_SCHEDULED_DISARM] = True
+    assert await sch.async_run(dis7) == S.DONE and calls[-1][4:] == ("deactivate", [7])
+    # already in the wanted state -> skipped
+    async def noop(*a, **k): return [1], False
+    SEC.web_sectors = noop
+    assert await sch.async_run(dis7) == S.SKIPPED_STATE
+    # no access configured
+    entry.options = {const.CONF_ALLOW_SCHEDULED_DISARM: True}
+    r = await sch.async_run(dis7); assert r == S.FAILED
+    print("sector control + sector slots: OK")
+
+_a.run(_sectors())
+
+
+async def _sector_flow():
+    import custom_components.elkron_mp500.config_flow as cf
+    seen = []
+
+    async def fake_web(host, user, pwd, code, action=None, zones=None, timeout=10.0):
+        seen.append((user, pwd, code, action))
+        if code == "000000":
+            raise cf.ElkronCodeError("x")
+        if pwd == cf.password_hash("bad"):
+            raise cf.ElkronAuthError("x")
+        return [1], False
+    cf.web_sectors = fake_web
+
+    class Client:
+        async def run_web_session(self, f): return await f()
+    opts = {"names": {"1": "x"}}
+    entry = _N(entry_id="e1", options=opts, data={"host": "h"})
+    flow = cf.ElkronOptionsFlow()
+    flow.hass = _N(data={const.DOMAIN: {"e1": {"client": Client(), "coordinator": _N(data=None)}}})
+    flow.handler = "e1"
+    type(flow).config_entry = property(lambda self: entry)
+    form = await flow.async_step_sectors()
+    assert form["step_id"] == "sectors"
+    r = await flow.async_step_sectors({"sector_user": "u"})
+    assert r["errors"] == {"base": "sector_access_incomplete"}
+    r = await flow.async_step_sectors({"sector_user": "u", "sector_password": "p", "sector_code": "000000"})
+    assert r["errors"] == {"base": "sector_code_rejected"}
+    r = await flow.async_step_sectors({"sector_user": "u", "sector_password": "bad", "sector_code": "123456"})
+    assert r["errors"] == {"base": "web_login_failed"}
+    r = await flow.async_step_sectors({"sector_user": "u", "sector_password": "p", "sector_code": "123456"})
+    d = r["data"]
+    assert d[CONF_SECTOR_USER] == "u" and d[CONF_SECTOR_CODE] == "123456" and d["names"] == {"1": "x"}
+    assert d[CONF_SECTOR_PWD_HASH] == cf.password_hash("p") != "p" and "p" not in d.values()
+    assert seen[-1][3] == "check"  # tested without changing anything
+    # editing again with empty password/code keeps the saved ones
+    entry.options = d
+    r = await flow.async_step_sectors({"sector_user": "u2"})
+    assert r["data"][CONF_SECTOR_PWD_HASH] == d[CONF_SECTOR_PWD_HASH] and r["data"][CONF_SECTOR_CODE] == "123456" and r["data"][CONF_SECTOR_USER] == "u2"
+    r = await flow.async_step_sectors({"clear_sector_access": True})
+    assert CONF_SECTOR_USER not in r["data"] and r["data"]["names"] == {"1": "x"}
+    # the settings step must not drop the saved access
+    flow2 = cf.ElkronOptionsFlow(); flow2.hass = flow.hass; flow2.handler = "e1"
+    form = await flow2.async_step_settings()
+    v = form["data_schema"]({"scan_interval": "30"})
+    r = await flow2.async_step_settings(v)
+    assert r["data"][CONF_SECTOR_CODE] == "123456", r
+    print("sector access options step: OK")
+
+_a.run(_sector_flow())
+
+
+async def _sector_services():
+    cl = MagicMock(); cl.model = "x"; cl.disarm = AsyncMock()
+    coord = MagicMock(); coord.async_request_refresh = AsyncMock(); coord.data = {}
+    s_, h_ = hash_code("123456")
+    entry = _N(entry_id="e", options={CONF_DISARM_SALT: s_, CONF_DISARM_HASH: h_}, data={})
+    calls = []
+    class SC:
+        configured = False
+        last_zones = None; last_zones_at = None
+        async def async_command(self, a, z): calls.append((a, z)); return [], True
+    sc = SC()
+    ent = ElkronAlarmPanel(coord, cl, entry)
+    ent.hass = _N(data={const.DOMAIN: {"e": {"sectors": sc}}}, async_add_executor_job=_Hass().async_add_executor_job)
+    try:
+        await ent.async_arm_sectors([7]); raise SystemExit("not configured")
+    except ServiceValidationError:
+        pass
+    sc.configured = True
+    await ent.async_arm_sectors([7]); assert calls == [("arm", [7])]
+    try:
+        await ent.async_disarm_sectors([7]); raise SystemExit("code skipped")
+    except ServiceValidationError:
+        pass
+    await ent.async_disarm_sectors([7], "123456"); assert calls[-1] == ("disarm", [7])
+    print("sector services (code required to disarm): OK")
+
+_a.run(_sector_services())
