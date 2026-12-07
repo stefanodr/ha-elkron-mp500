@@ -105,18 +105,19 @@ Gli `entity_id` sono fissi e non cambiano se rinomini gli ingressi: `alarm_contr
 - `event.elkron_mp500_allarme`: genera `alarm_triggered` quando l'allarme parte e `alarm_stopped` quando finisce (attributo `ingressi`); un evento non si perde mai, nemmeno con un allarme breve.
 - Se la centrale non risponde da più di 5 minuti (e l'interruttore di connessione è acceso) compare una voce in **Riparazioni**.
 
-## Blueprint
-Tre automazioni pronte in `blueprints/automation/elkron_mp500/`:
+## Programmazione settimanale
+Sostituisce il programmatore orario della centrale. Integrazione → Configura → *Programmazione settimanale*: aggiungi fasce con azione (inserisci / disinserisci), orario, giorni, nome facoltativo. L'inserimento viene saltato (con una notifica che indica l'ingresso) se un ingresso è aperto, a meno che la fascia non lo consenta. Le fasce di disinserimento richiedono **Consenti il disinserimento senza codice alle automazioni** nelle *Impostazioni* (il tastierino e `alarm_disarm` continuano a chiedere il codice). `switch.elkron_mp500_programmazione` sospende tutta la programmazione (vacanze); ogni esecuzione genera l'evento `elkron_mp500_schedule_run`. Spegni il programmatore della centrale. Le fasce sono salvate in Home Assistant, le esecuzioni perse a Home Assistant spento non vengono recuperate. I **settori** non sono ancora disponibili (inserimento/disinserimento parziale non supportato): le fasce agiscono su tutto l'impianto.
+
+## Blueprint di avviso
+Due automazioni pronte in `blueprints/automation/elkron_mp500/`:
 
 - **Avviso intrusione** (`intrusion_alert.yaml`): parte quando scatta l'allarme. Ogni *box* è un normale elenco di azioni, quindi puoi avvisare quante persone e dispositivi vuoi: fino a quattro box push (uno per persona o gruppo, es. `notify.mobile_app_...`), notifica persistente in Home Assistant, box vocali per altoparlanti Google/Nest (`tts.speak`), Alexa (`notify.alexa_media`) e satelliti Assist (`assist_satellite.announce`), più un box extra per telecamere, luci, script. Variabili disponibili in ogni box: `{{ titolo }}`, `{{ messaggio }}`, `{{ ingressi }}` (nomi degli ingressi che hanno fatto scattare l'allarme), `{{ ora }}`.
 - **Connessione persa** (`connection_lost.yaml`): ti avvisa quando la centrale non risponde da N minuti; tace se l'interruttore di connessione è spento.
-- **Orario** (`schedule.yaml`): sostituisce il programmatore settimanale della centrale. Inserisce la sera (di default 23:45, se disinserito) con avviso facoltativo, interruttore *posticipa* e nessun inserimento se un ingresso è aperto; disinserisce la mattina (di default 07:25); giorni separati, sensore giorni lavorativi e interruttore *vacanza* facoltativi. Il disinserimento del mattino richiede **Consenti il disinserimento senza codice alle automazioni** nelle opzioni dell'integrazione (abilita il servizio `elkron_mp500.scheduled_disarm`; il tastierino e `alarm_disarm` continuano a chiedere il codice). Spegni il programmatore della centrale. Il disinserimento dei singoli settori non è ancora disponibile.
 
 HACS installa solo la cartella dell'integrazione e non può installare i blueprint, quindi importali una volta con questi pulsanti:
 
 - Avviso intrusione: [![Open your Home Assistant instance and show the blueprint import dialog.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/stefanodr/ha-elkron-mp500/blob/main/blueprints/automation/elkron_mp500/intrusion_alert.yaml)
 - Connessione persa: [![Open your Home Assistant instance and show the blueprint import dialog.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/stefanodr/ha-elkron-mp500/blob/main/blueprints/automation/elkron_mp500/connection_lost.yaml)
-- Orario: [![Open your Home Assistant instance and show the blueprint import dialog.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/stefanodr/ha-elkron-mp500/blob/main/blueprints/automation/elkron_mp500/schedule.yaml)
 
 Oppure a mano: Impostazioni → Automazioni → Blueprint → Importa blueprint, incolla l'URL GitHub del file (oppure copia i file in `config/blueprints/automation/elkron_mp500/`).
 

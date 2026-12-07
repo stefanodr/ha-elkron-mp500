@@ -311,7 +311,7 @@ async def main():
         return flow
 
     flow = new_flow()
-    form = await flow.async_step_init()
+    form = await flow.async_step_settings()
     keys = [str(k) for k in form["data_schema"].schema]
     expected = ["scan_interval", "web_user", "web_password", "refresh_structure", "disarm_code", "clear_disarm_code", "allow_scheduled_disarm"] + [
         k for i in range(1, 10) for k in (f"name_{i}", f"type_{i}")
@@ -320,10 +320,10 @@ async def main():
 
     # plain save: no web call, names kept, structure untouched
     validated = form["data_schema"]({"scan_interval": "30", "name_7": "Porta blindata", "type_7": "door"})
-    result = await flow.async_step_init(validated)
+    result = await flow.async_step_settings(validated)
     assert result["data"] == {"scan_interval": 30, "names": {"7": "Porta blindata"}, "types": {"7": "door"}, "allow_scheduled_disarm": False}, result
     v2 = form["data_schema"]({"scan_interval": "30", "allow_scheduled_disarm": True})
-    r2 = await new_flow().async_step_init(v2)
+    r2 = await new_flow().async_step_settings(v2)
     assert r2["data"]["allow_scheduled_disarm"] is True, r2
 
     # refresh: panel names replace the manual ones and the structure is stored
@@ -335,7 +335,7 @@ async def main():
     validated = form["data_schema"](
         {"scan_interval": 45, "refresh_structure": True, "name_1": "x", "web_user": "u", "web_password": "p"}
     )
-    result = await new_flow().async_step_init(validated)
+    result = await new_flow().async_step_settings(validated)
     assert entry.data == {"host": "192.168.1.50"}  # login is not stored
     assert result["data"][const.CONF_NAMES] == {} and result["data"][const.CONF_STRUCTURE] == STRUCTURE, result
 
@@ -355,7 +355,7 @@ async def main():
 
     config_flow.fetch_structure = fetch_events
     fake_hass.data[const.DOMAIN]["e1"]["client"] = FakeClient()
-    await new_flow().async_step_init(validated)
+    await new_flow().async_step_settings(validated)
     assert events == [("pause", 2), "fetch", "resume"], events
     events.clear()
 
@@ -363,7 +363,7 @@ async def main():
         raise ElkronBusyError("busy")
 
     config_flow.fetch_structure = failing_fetch
-    await new_flow().async_step_init(validated)
+    await new_flow().async_step_settings(validated)
     assert events == [("pause", 2), "resume"], events  # resumed even when the read fails
     del fake_hass.data[const.DOMAIN]["e1"]["client"]
     config_flow.fetch_structure = ok_fetch
@@ -374,12 +374,12 @@ async def main():
         raise ElkronBusyError("busy")
 
     config_flow.fetch_structure = busy_fetch
-    result = await new_flow().async_step_init(validated)
+    result = await new_flow().async_step_settings(validated)
     assert result["type"].value == "form" and result["errors"] == {"base": "web_busy"}, result
 
     # refresh without credentials
     validated = form["data_schema"]({"scan_interval": 45, "refresh_structure": True})
-    result = await new_flow().async_step_init(validated)
+    result = await new_flow().async_step_settings(validated)
     assert result["errors"] == {"base": "web_credentials_missing"}, result
     print("options flow (save, refresh, busy, no credentials): OK")
 
@@ -617,3 +617,105 @@ async def _sched():
     print("scheduled_disarm gate: OK")
 
 _a.run(_sched())
+
+
+# ---- weekly schedule engine ------------------------------------------------
+from datetime import datetime as _dt
+from custom_components.elkron_mp500 import schedule as S
+
+assert S.valid_time("7:05") == "07:05" and S.valid_time("23:45:00") == "23:45"
+assert S.valid_time("24:00") is None and S.valid_time("x") is None
+for bad, key in (({"time": "9", "days": ["mon"], "action": "arm"}, "invalid_time"),
+                 ({"time": "9:00", "days": [], "action": "arm"}, "no_days"),
+                 ({"time": "9:00", "days": ["mon"], "action": "x"}, "invalid_action"),
+                 ({"time": "9:00", "days": ["mon"], "action": "arm", "sectors": ["7"]}, "sectors_not_supported")):
+    try:
+        S.normalize_slot(bad); raise SystemExit("accepted " + key)
+    except ValueError as e:
+        assert str(e) == key, (e, key)
+a = S.normalize_slot({"time": "23:45", "days": ["mon", "tue"], "action": "arm"})
+d = S.normalize_slot({"time": "7:25", "days": list(S.DAYS), "action": "disarm"})
+mon = _dt(2026, 12, 7, 23, 45); wed = _dt(2026, 12, 9, 23, 45)
+assert [x["id"] for x in S.due_slots([a, d], mon)] == [a["id"]]
+assert S.due_slots([a, d], wed) == []
+assert [x["id"] for x in S.due_slots([a, d], _dt(2026, 12, 9, 7, 25))] == [d["id"]]
+a2 = dict(a, enabled=False); assert S.due_slots([a2], mon) == []
+
+
+async def _sched_engine():
+    class St:  # state of the panel
+        raw = b"\x00\x00"; inputs = [0] * 8
+    client = MagicMock(); client.arm = AsyncMock(); client.disarm = AsyncMock()
+    coord = MagicMock(); coord.async_request_refresh = AsyncMock()
+    coord.data = {"global_state": b"\x00\x00", "inputs": [0] * 8}
+    fired = []
+    hass = _N(data={}, config=_N(config_dir="/tmp"), loop=None, states=_N(get=lambda e: None), bus=_N(async_fire=lambda ev, data: fired.append(data)))
+    entry = _N(entry_id="e", options={}, data={})
+    sch = S.ElkronScheduler(hass, entry, coord, client)
+    arm = S.normalize_slot({"time": "23:45", "days": list(S.DAYS), "action": "arm"})
+    dis = S.normalize_slot({"time": "7:25", "days": list(S.DAYS), "action": "disarm"})
+    import homeassistant.components.persistent_notification as pn
+    pn.async_create = lambda *a, **k: None
+    assert await sch.async_run(arm) == S.DONE; client.arm.assert_awaited_once()
+    coord.data["global_state"] = b"\xff\x00"
+    assert await sch.async_run(arm) == S.SKIPPED_STATE; assert client.arm.await_count == 1
+    # disarm refused while the no-code option is off
+    assert await sch.async_run(dis) == S.SKIPPED_NO_CODE_OPTION; client.disarm.assert_not_called()
+    entry.options = {const.CONF_ALLOW_SCHEDULED_DISARM: True}
+    assert await sch.async_run(dis) == S.DONE; client.disarm.assert_awaited_once()
+    coord.data["global_state"] = b"\x00\x00"
+    assert await sch.async_run(dis) == S.SKIPPED_STATE; assert client.disarm.await_count == 1
+    # open input blocks arming unless allowed
+    coord.data["inputs"] = [0, 0, 0, 0, 0, 0, 2, 0]
+    assert await sch.async_run(arm) == S.SKIPPED_OPEN and client.arm.await_count == 1
+    assert fired[-1]["open_inputs"] == ["Ingresso 7"], fired[-1]
+    arm2 = dict(arm, arm_if_open=True)
+    assert await sch.async_run(arm2) == S.DONE and client.arm.await_count == 2
+    # master switch off
+    sch.enabled = False
+    assert await sch.async_run(arm) == S.SKIPPED_OFF
+    # a failing command is reported, not raised
+    sch.enabled = True; coord.data["inputs"] = [0] * 8; client.arm.side_effect = RuntimeError("boom")
+    assert await sch.async_run(arm) == S.FAILED
+    # next run
+    sch.slots = [arm, dis]
+    nxt = sch.next_run(_dt(2026, 12, 7, 12, 0)); assert nxt[0] == _dt(2026, 12, 7, 23, 45), nxt
+    nxt = sch.next_run(_dt(2026, 12, 7, 23, 46)); assert nxt[0] == _dt(2026, 12, 8, 7, 25), nxt
+    print("scheduler engine: OK")
+
+_a.run(_sched_engine())
+
+
+async def _sched_flow():
+    class FakeSched:
+        def __init__(self): self.slots = []
+        async def async_upsert(self, raw):
+            slot = S.normalize_slot(raw); self.slots.append(slot); return slot
+        async def async_delete(self, i): self.slots = [s for s in self.slots if s["id"] != i]
+    fs = FakeSched()
+    flow = config_flow.ElkronOptionsFlow()
+    flow.hass = _N(data={const.DOMAIN: {"e1": {"scheduler": fs}}})
+    flow.handler = "e1"
+    type(flow).config_entry = property(lambda self: _N(entry_id="e1", options={}, data={}))
+    menu = await flow.async_step_init()
+    assert menu["type"] == "menu" and menu["menu_options"] == ["settings", "schedule"], menu
+    m = await flow.async_step_schedule()
+    assert m["menu_options"] == ["slot_add", "schedule_done"]
+    form = await flow.async_step_slot_add()
+    assert form["type"] == "form"
+    ok = {"action": "disarm", "time": "07:25:00", "days": ["mon", "tue"], "sectors": [], "arm_if_open": False}
+    res = await flow.async_step_slot_add(ok)
+    assert res["type"] == "menu" and len(fs.slots) == 1 and fs.slots[0]["time"] == "07:25", res
+    assert "07:25 Disinserisci" in res["description_placeholders"]["fasce"]
+    bad = await flow.async_step_slot_add(dict(ok, sectors=["7"]))
+    assert bad["type"] == "form" and bad["errors"] == {"base": "sectors_not_supported"}, bad
+    sid = fs.slots[0]["id"]
+    ed = await flow.async_step_slot_edit({"slot": sid}); assert ed["step_id"] == "slot_edit_form"
+    await flow.async_step_slot_edit_form(dict(ok, time="08:00"))
+    assert fs.slots[-1]["time"] == "08:00"
+    await flow.async_step_slot_delete({"slot": sid})
+    assert all(s["id"] != sid for s in fs.slots)
+    done = await flow.async_step_schedule_done(); assert done["type"] == "create_entry"
+    print("schedule options flow: OK")
+
+_a.run(_sched_flow())

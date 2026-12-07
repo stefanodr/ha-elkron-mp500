@@ -29,9 +29,9 @@
   },
   "options": {
     "step": {
-      "init": {
+      "settings": {
         "title": "Elkron MP500",
-        "description": "Intervallo di lettura (da 1 s). Per rileggere nomi e settori dalla centrale spunta \"Rileggi i nomi\" e inserisci utente e password del Web Server (non vengono salvati): i nomi scritti a mano vengono sostituiti da quelli della centrale. Nome e tipo di ogni ingresso restano modificabili; il tipo decide se si legge Aperto/Chiuso o Rilevato. Il codice di disinserimento lo scegli tu qui, in Home Assistant: non è un codice della centrale. Se impostato, Home Assistant lo chiede prima di disinserire; l'inserimento resta senza codice. \"Consenti il disinserimento senza codice alle automazioni\" abilita il servizio elkron_mp500.scheduled_disarm (usato dal blueprint dell'orario): chi può eseguire automazioni o script potrà quindi disinserire; il tastierino della card, alarm_disarm e gli assistenti vocali continuano a chiedere il codice.",
+        "description": "Intervallo di lettura (da 1 s). Per rileggere nomi e settori dalla centrale spunta \"Rileggi i nomi\" e inserisci utente e password del Web Server (non vengono salvati): i nomi scritti a mano vengono sostituiti da quelli della centrale. Nome e tipo di ogni ingresso restano modificabili; il tipo decide se si legge Aperto/Chiuso o Rilevato. Il codice di disinserimento lo scegli tu qui, in Home Assistant: non è un codice della centrale. Se impostato, Home Assistant lo chiede prima di disinserire; l'inserimento resta senza codice. \"Consenti il disinserimento senza codice alle automazioni\" abilita il servizio elkron_mp500.scheduled_disarm (per le tue automazioni; la programmazione settimanale usa la stessa opzione): chi può eseguire automazioni o script potrà quindi disinserire; il tastierino della card, alarm_disarm e gli assistenti vocali continuano a chiedere il codice.",
         "data": {
           "scan_interval": "Intervallo di polling (secondi)",
           "name_1": "Nome ingresso 1",
@@ -73,6 +73,60 @@
           "clear_disarm_code": "Togli il codice di disinserimento",
           "allow_scheduled_disarm": "Consenti il disinserimento senza codice alle automazioni"
         }
+      },
+      "init": {
+        "title": "Elkron MP500",
+        "description": "Cosa vuoi modificare?",
+        "menu_options": {
+          "settings": "Impostazioni (lettura, nomi, codice di disinserimento)",
+          "schedule": "Programmazione settimanale (inserimento / disinserimento)"
+        }
+      },
+      "schedule": {
+        "title": "Programmazione settimanale",
+        "description": "Fasce eseguite da Home Assistant come il programmatore della centrale (spegni quello della centrale):\n\n{fasce}\n\nPuoi spegnere tutta la programmazione con switch.elkron_mp500_programmazione (es. in vacanza). Le fasce di disinserimento richiedono \"Consenti il disinserimento senza codice alle automazioni\" nelle Impostazioni. Un'esecuzione persa perché Home Assistant era spento non viene recuperata. Settori: l'inserimento/disinserimento parziale non è ancora supportato, quindi lascia Settori vuoto (tutti i settori).",
+        "menu_options": {
+          "slot_add": "Aggiungi una fascia",
+          "slot_edit": "Modifica una fascia",
+          "slot_delete": "Elimina una fascia",
+          "schedule_done": "Fine"
+        }
+      },
+      "slot_add": {
+        "title": "Aggiungi una fascia",
+        "data": {
+          "action": "Azione",
+          "time": "Orario",
+          "days": "Giorni",
+          "sectors": "Settori (vuoto = tutti)",
+          "arm_if_open": "Inserisci anche con un ingresso aperto",
+          "name": "Nome (facoltativo)",
+          "enabled": "Attiva"
+        }
+      },
+      "slot_edit_form": {
+        "title": "Modifica una fascia",
+        "data": {
+          "action": "Azione",
+          "time": "Orario",
+          "days": "Giorni",
+          "sectors": "Settori (vuoto = tutti)",
+          "arm_if_open": "Inserisci anche con un ingresso aperto",
+          "name": "Nome (facoltativo)",
+          "enabled": "Attiva"
+        }
+      },
+      "slot_edit": {
+        "title": "Modifica una fascia",
+        "data": {
+          "slot": "Scegli la fascia"
+        }
+      },
+      "slot_delete": {
+        "title": "Elimina una fascia",
+        "data": {
+          "slot": "Scegli la fascia"
+        }
       }
     },
     "error": {
@@ -85,7 +139,15 @@
       "local_auth_failed": "La centrale ha rifiutato l'accesso locale. Controlla codice impianto e codice tecnico; se sono giusti, chiudi app, Web Server e Hi-Connect, aspetta 2 minuti e riprova.",
       "invalid_plant_id": "Il codice impianto deve essere di 8 cifre.",
       "invalid_tech_code": "Il codice tecnico deve avere da 4 a 8 cifre.",
-      "invalid_disarm_code": "Il codice deve essere di 6 cifre."
+      "invalid_disarm_code": "Il codice deve essere di 6 cifre.",
+      "invalid_time": "Orario non valido.",
+      "no_days": "Scegli almeno un giorno.",
+      "invalid_action": "Azione non valida.",
+      "sectors_not_supported": "I settori parziali non sono ancora supportati: lascia Settori vuoto.",
+      "too_many_slots": "Troppe fasce."
+    },
+    "abort": {
+      "schedule_unavailable": "Programmazione non disponibile."
     }
   },
   "selector": {
@@ -95,6 +157,23 @@
         "door": "Porta",
         "window": "Finestra",
         "motion": "Movimento"
+      }
+    },
+    "schedule_action": {
+      "options": {
+        "arm": "Inserisci",
+        "disarm": "Disinserisci"
+      }
+    },
+    "schedule_days": {
+      "options": {
+        "mon": "Lunedì",
+        "tue": "Martedì",
+        "wed": "Mercoledì",
+        "thu": "Giovedì",
+        "fri": "Venerdì",
+        "sat": "Sabato",
+        "sun": "Domenica"
       }
     }
   },

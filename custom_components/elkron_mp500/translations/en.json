@@ -29,9 +29,9 @@
   },
   "options": {
     "step": {
-      "init": {
+      "settings": {
         "title": "Elkron MP500",
-        "description": "Polling interval (from 1 s). To re-read names and sectors from the panel tick \"Re-read names\" and enter the Web Server user and password (they are not stored): hand-typed names are replaced by the panel's. Name and type of each input stay editable; the type decides whether you read Open/Closed or Detected. You choose the disarm code here, in Home Assistant: it is not a panel code. When set, Home Assistant asks for it before disarming; arming stays code-free. \"Allow disarming without a code from automations\" enables the service elkron_mp500.scheduled_disarm (used by the schedule blueprint): anyone who can run automations or scripts can then disarm; the dashboard keypad, alarm_disarm and voice assistants still ask for the code.",
+        "description": "Polling interval (from 1 s). To re-read names and sectors from the panel tick \"Re-read names\" and enter the Web Server user and password (they are not stored): hand-typed names are replaced by the panel's. Name and type of each input stay editable; the type decides whether you read Open/Closed or Detected. You choose the disarm code here, in Home Assistant: it is not a panel code. When set, Home Assistant asks for it before disarming; arming stays code-free. \"Allow disarming without a code from automations\" enables the service elkron_mp500.scheduled_disarm (for your own automations; the weekly schedule uses the same option): anyone who can run automations or scripts can then disarm; the dashboard keypad, alarm_disarm and voice assistants still ask for the code.",
         "data": {
           "scan_interval": "Polling interval (seconds)",
           "name_1": "Input 1 name",
@@ -73,6 +73,60 @@
           "clear_disarm_code": "Remove the disarm code",
           "allow_scheduled_disarm": "Allow disarming without a code from automations"
         }
+      },
+      "init": {
+        "title": "Elkron MP500",
+        "description": "What do you want to change?",
+        "menu_options": {
+          "settings": "Settings (polling, names, disarm code)",
+          "schedule": "Weekly schedule (arm / disarm)"
+        }
+      },
+      "schedule": {
+        "title": "Weekly schedule",
+        "description": "Slots, run by Home Assistant like the panel's programmer (turn the panel's own programmer off):\n\n{fasce}\n\nSwitch the whole schedule off with switch.elkron_mp500_programmazione (e.g. on holiday). Disarming slots need \"Allow disarming without a code from automations\" in Settings. A run missed because Home Assistant was off is not made up. Sectors: partial arm/disarm is not supported yet, so leave Sectors empty (all sectors).",
+        "menu_options": {
+          "slot_add": "Add a slot",
+          "slot_edit": "Edit a slot",
+          "slot_delete": "Delete a slot",
+          "schedule_done": "Done"
+        }
+      },
+      "slot_add": {
+        "title": "Add a slot",
+        "data": {
+          "action": "Action",
+          "time": "Time",
+          "days": "Days",
+          "sectors": "Sectors (empty = all)",
+          "arm_if_open": "Arm even if an input is open",
+          "name": "Name (optional)",
+          "enabled": "Enabled"
+        }
+      },
+      "slot_edit_form": {
+        "title": "Edit a slot",
+        "data": {
+          "action": "Action",
+          "time": "Time",
+          "days": "Days",
+          "sectors": "Sectors (empty = all)",
+          "arm_if_open": "Arm even if an input is open",
+          "name": "Name (optional)",
+          "enabled": "Enabled"
+        }
+      },
+      "slot_edit": {
+        "title": "Edit a slot",
+        "data": {
+          "slot": "Choose the slot"
+        }
+      },
+      "slot_delete": {
+        "title": "Delete a slot",
+        "data": {
+          "slot": "Choose the slot"
+        }
       }
     },
     "error": {
@@ -85,7 +139,15 @@
       "local_auth_failed": "The panel refused the local login. Check the plant code and technical code; if they are right, close the app, Web Server and Hi-Connect, wait 2 minutes and try again.",
       "invalid_plant_id": "The plant code must be 8 digits.",
       "invalid_tech_code": "The technical code must be 4 to 8 digits.",
-      "invalid_disarm_code": "The code must be 6 digits."
+      "invalid_disarm_code": "The code must be 6 digits.",
+      "invalid_time": "Invalid time.",
+      "no_days": "Choose at least one day.",
+      "invalid_action": "Invalid action.",
+      "sectors_not_supported": "Partial sectors are not supported yet: leave Sectors empty.",
+      "too_many_slots": "Too many slots."
+    },
+    "abort": {
+      "schedule_unavailable": "Schedule not available."
     }
   },
   "selector": {
@@ -95,6 +157,23 @@
         "door": "Door",
         "window": "Window",
         "motion": "Motion"
+      }
+    },
+    "schedule_action": {
+      "options": {
+        "arm": "Arm",
+        "disarm": "Disarm"
+      }
+    },
+    "schedule_days": {
+      "options": {
+        "mon": "Monday",
+        "tue": "Tuesday",
+        "wed": "Wednesday",
+        "thu": "Thursday",
+        "fri": "Friday",
+        "sat": "Saturday",
+        "sun": "Sunday"
       }
     }
   },

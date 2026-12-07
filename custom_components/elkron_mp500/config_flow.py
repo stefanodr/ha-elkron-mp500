@@ -38,6 +38,7 @@ from .const import (
     MIN_SCAN_INTERVAL,
 )
 from .disarm_code import hash_code, valid_code
+from .schedule import ACTION_ARM, ACTIONS, DAYS, describe
 from .protocol import (
     ElkronAuthError,
     ElkronBusyError,
@@ -231,10 +232,13 @@ class ElkronOptionsFlow(config_entries.OptionsFlow):
                 vol.Optional(f"type_{i}", default=types.get(str(i), DEFAULT_INPUT_TYPE))
             ] = type_selector
         return self.async_show_form(
-            step_id="init", data_schema=vol.Schema(schema), errors=errors or {}
+            step_id="settings", data_schema=vol.Schema(schema), errors=errors or {}
         )
 
     async def async_step_init(self, user_input=None) -> FlowResult:
+        return self.async_show_menu(step_id="init", menu_options=["settings", "schedule"])
+
+    async def async_step_settings(self, user_input=None) -> FlowResult:
         entry = self.config_entry
         if user_input is None:
             return self._form({})
@@ -317,3 +321,123 @@ class ElkronOptionsFlow(config_entries.OptionsFlow):
             options[CONF_STRUCTURE] = structure
         options.update(disarm)
         return self.async_create_entry(title="", data=options)
+
+    # ---- weekly schedule ----------------------------------------------------
+    _editing: str | None = None
+
+    async def async_step_schedule_done(self, user_input=None) -> FlowResult:
+        # Slots are saved as they are edited; options are unchanged, so no reload.
+        return self.async_create_entry(title="", data=dict(self.config_entry.options))
+
+    def _scheduler(self):
+        return self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id, {}).get("scheduler")
+
+    def _sector_options(self) -> list[dict]:
+        structure = self.config_entry.options.get(CONF_STRUCTURE) or {}
+        sectors = structure.get("sectors") or {}
+        return [
+            {"value": str(i), "label": f"{i} - {sectors.get(str(i), f'Settore {i}')}"}
+            for i in range(1, 9)
+        ]
+
+    async def async_step_schedule(self, user_input=None) -> FlowResult:
+        sched = self._scheduler()
+        if sched is None:
+            return self.async_abort(reason="schedule_unavailable")
+        options = ["slot_add"]
+        if sched.slots:
+            options += ["slot_edit", "slot_delete"]
+        options.append("schedule_done")
+        summary = "\n".join(f"• {describe(s)}" for s in sched.slots) or "Nessuna fascia."
+        return self.async_show_menu(
+            step_id="schedule",
+            menu_options=options,
+            description_placeholders={"fasce": summary},
+        )
+
+    def _slot_form(self, step: str, defaults: dict, errors: dict | None = None) -> FlowResult:
+        schema = vol.Schema(
+            {
+                vol.Required("action", default=defaults.get("action", ACTION_ARM)): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=list(ACTIONS),
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                        translation_key="schedule_action",
+                    )
+                ),
+                vol.Required("time", default=defaults.get("time", "23:45")): selector.TimeSelector(),
+                vol.Required("days", default=defaults.get("days", list(DAYS))): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=list(DAYS),
+                        multiple=True,
+                        mode=selector.SelectSelectorMode.LIST,
+                        translation_key="schedule_days",
+                    )
+                ),
+                vol.Optional(
+                    "sectors", default=[str(x) for x in defaults.get("sectors", [])]
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=self._sector_options(),
+                        multiple=True,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional("arm_if_open", default=defaults.get("arm_if_open", False)): bool,
+                vol.Optional("name", description={"suggested_value": defaults.get("name", "")}): str,
+                vol.Optional("enabled", default=defaults.get("enabled", True)): bool,
+            }
+        )
+        return self.async_show_form(step_id=step, data_schema=schema, errors=errors or {})
+
+    async def _save_slot(self, user_input: dict, slot_id: str | None, step: str) -> FlowResult:
+        sched = self._scheduler()
+        raw = dict(user_input, id=slot_id)
+        try:
+            await sched.async_upsert(raw)
+        except ValueError as err:
+            return self._slot_form(step, user_input, {"base": str(err)})
+        return await self.async_step_schedule()
+
+    async def async_step_slot_add(self, user_input=None) -> FlowResult:
+        if user_input is None:
+            return self._slot_form("slot_add", {})
+        return await self._save_slot(user_input, None, "slot_add")
+
+    async def async_step_slot_edit(self, user_input=None) -> FlowResult:
+        sched = self._scheduler()
+        if user_input is not None and "slot" in user_input:
+            self._editing = user_input["slot"]
+            slot = next((s for s in sched.slots if s["id"] == self._editing), None)
+            if slot is None:
+                return await self.async_step_schedule()
+            return self._slot_form("slot_edit_form", slot)
+        return self.async_show_form(
+            step_id="slot_edit", data_schema=self._pick_schema(sched)
+        )
+
+    async def async_step_slot_edit_form(self, user_input=None) -> FlowResult:
+        if user_input is None:
+            return await self.async_step_schedule()
+        return await self._save_slot(user_input, self._editing, "slot_edit_form")
+
+    def _pick_schema(self, sched) -> vol.Schema:
+        return vol.Schema(
+            {
+                vol.Required("slot"): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[{"value": s["id"], "label": describe(s)} for s in sched.slots],
+                        mode=selector.SelectSelectorMode.LIST,
+                    )
+                )
+            }
+        )
+
+    async def async_step_slot_delete(self, user_input=None) -> FlowResult:
+        sched = self._scheduler()
+        if user_input is not None and "slot" in user_input:
+            await sched.async_delete(user_input["slot"])
+            return await self.async_step_schedule()
+        return self.async_show_form(
+            step_id="slot_delete", data_schema=self._pick_schema(sched)
+        )

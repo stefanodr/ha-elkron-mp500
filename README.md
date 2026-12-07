@@ -107,18 +107,19 @@ Entity ids are fixed and do not change if you rename the inputs: `alarm_control_
 - `event.elkron_mp500_allarme`: fires `alarm_triggered` when the alarm starts and `alarm_stopped` when it ends (attribute `ingressi`); an event is never missed, even for a short alarm.
 - If the panel does not answer for more than 5 minutes (and the connection switch is on), a **Repairs** entry appears in Home Assistant.
 
-## Blueprints
-Three ready-made automations in `blueprints/automation/elkron_mp500/`:
+## Weekly schedule
+Replaces the panel's time programmer. Integration → Configure → *Weekly schedule*: add slots with action (arm / disarm), time, weekdays, an optional name. Arming is skipped (with a notification naming the input) if an input is open, unless the slot allows it. Disarming slots need **Allow disarming without a code from automations** in *Settings* (the keypad and `alarm_disarm` keep asking for the code). `switch.elkron_mp500_programmazione` pauses the whole schedule (holidays); each run fires the event `elkron_mp500_schedule_run`. Turn the panel's own programmer off. Slots are kept in Home Assistant, runs missed while it was off are not made up. **Sectors** are not available yet (partial arm/disarm is not supported): slots act on the whole system.
+
+## Alert blueprints
+Two ready-made automations in `blueprints/automation/elkron_mp500/`:
 
 - **Intrusion alert** (`intrusion_alert.yaml`): starts when the alarm goes off. Each *box* is a normal action list, so you can warn as many people and devices as you like: up to four push boxes (one per person or group, e.g. `notify.mobile_app_...`), a persistent notification in Home Assistant, voice boxes for Google/Nest speakers (`tts.speak`), Alexa (`notify.alexa_media`) and Assist satellites (`assist_satellite.announce`), and an extra box for cameras, lights, scripts. Variables available in every box: `{{ titolo }}`, `{{ messaggio }}`, `{{ ingressi }}` (names of the inputs that raised the alarm), `{{ ora }}`.
 - **Connection lost** (`connection_lost.yaml`): warns you when the panel has not answered for N minutes; silent while the connection switch is off.
-- **Schedule** (`schedule.yaml`): replaces the panel's weekly programmer. Arms in the evening (default 23:45, if disarmed) with an optional warning, a *postpone* switch and no arming when an input is open; disarms in the morning (default 07:25); separate weekdays, optional workday sensor and *vacation* switch. The morning disarm needs **Allow disarming without a code from automations** in the integration options (it enables the service `elkron_mp500.scheduled_disarm`; the keypad and `alarm_disarm` keep asking for the code). Turn off the panel's own programmer. Disarming single sectors is not available yet.
 
 HACS installs only the integration folder and cannot install blueprints, so import them once with these buttons:
 
 - Intrusion alert: [![Open your Home Assistant instance and show the blueprint import dialog.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/stefanodr/ha-elkron-mp500/blob/main/blueprints/automation/elkron_mp500/intrusion_alert.yaml)
 - Connection lost: [![Open your Home Assistant instance and show the blueprint import dialog.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/stefanodr/ha-elkron-mp500/blob/main/blueprints/automation/elkron_mp500/connection_lost.yaml)
-- Schedule: [![Open your Home Assistant instance and show the blueprint import dialog.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/stefanodr/ha-elkron-mp500/blob/main/blueprints/automation/elkron_mp500/schedule.yaml)
 
 Or by hand: Settings → Automations → Blueprints → Import blueprint, paste the file's GitHub URL (or copy the files into `config/blueprints/automation/elkron_mp500/`).
 
