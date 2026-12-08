@@ -287,23 +287,31 @@ async def web_sectors(
     action: str | None = None,
     zones: list[int] | None = None,
     timeout: float = 10.0,
-) -> tuple[list[int], bool]:
+) -> tuple[list[int] | None, bool]:
     """One short user session on the Web Server: read (and optionally change) the sectors.
 
     Sequence seen in the 2026-12-07 browser capture: GET /sys/info.cgi, POST
-    /user/login.cgi, GET /spweco/detailedstates.cgi (``activezone`` = armed
-    sectors), POST /spweco/access.cgi {"code"}, POST /spweco/activate.cgi or
+    /user/login.cgi, POST /spweco/access.cgi {"code"} (user/info goes from
+    authlevel 1 to 2), GET plantstructure.cgi, GET /spweco/detailedstates.cgi
+    (``activezone`` = armed sectors), POST /spweco/activate.cgi or
     deactivate.cgi {"zone":[n,...]}, POST /user/logout.cgi.
-    ``action`` is "activate", "deactivate" or None (read only). Returns the
-    (armed sectors, executed): the armed sectors read after the command (the panel needs a few seconds) and whether a command was sent (False when the sectors were already in the wanted state).
-    The user code is needed even to read (it raises the session level).
+    ``action`` is "activate", "deactivate", "check" or None (read only).
+    Returns (armed sectors or None when the panel does not give them, command
+    sent). The panel refused detailedstates on one installation even after the
+    code was accepted: the session is then described in the log (WARNING) and
+    the command is sent without the before/after check.
     """
     base = f"http://{host}"
     jar = aiohttp.CookieJar(unsafe=True)
     async with aiohttp.ClientSession(
         timeout=aiohttp.ClientTimeout(total=timeout),
         cookie_jar=jar,
-        headers={"User-Agent": "Home Assistant Elkron MP500"},
+        headers={
+            "User-Agent": "Home Assistant Elkron MP500",
+            "X-Requested-With": "XMLHttpRequest",
+            "Accept": "application/json, text/javascript, */*; q=0.01",
+            "Referer": f"{base}/spweco_3/",
+        },
     ) as http:
 
         async def call(method, path, payload=None):
@@ -312,32 +320,54 @@ async def web_sectors(
         def stamp() -> str:
             return f"?_={int(time.time() * 1000)}"
 
-        async def active() -> list[int]:
-            res = await call("GET", "/spweco/detailedstates.cgi" + stamp())
-            return sorted(int(z) for z in (res.get("data") or {}).get("activezone", []))
+        async def describe_session() -> str:
+            out = []
+            for path in ("/user/info.cgi", "/sys/info.cgi"):
+                try:
+                    data = (await call("GET", path + stamp())).get("data") or {}
+                    keep = {k: v for k, v in data.items() if k in ("authlevel", "userid", "username", "sesstate")}
+                    out.append(f"{path}={keep}")
+                except Exception as err:  # noqa: BLE001
+                    out.append(f"{path}: {err!r}")
+            return "; ".join(out)
+
+        async def active() -> list[int] | None:
+            """Armed sectors, or None when detailedstates is refused (twice)."""
+            for attempt in range(2):
+                try:
+                    res = await call("GET", "/spweco/detailedstates.cgi" + stamp())
+                    return sorted(int(z) for z in (res.get("data") or {}).get("activezone", []))
+                except ElkronProtocolError as err:
+                    if attempt == 0:
+                        await asyncio.sleep(1.0)
+                        continue
+                    _LOGGER.warning(
+                        "Il Web Server non fornisce i settori inseriti (%s). Sessione: %s",
+                        err,
+                        await describe_session(),
+                    )
+            return None
 
         await call("GET", "/sys/info.cgi")
         await call("POST", "/user/login.cgi", {"user": user, "pwd": pwd_hash})
         try:
-            # Right after the login the session is at authlevel 1 and detailedstates
-            # is refused (NAK). The user code (access.cgi) raises it to authlevel 2,
-            # as the page does, and then the sectors can be read (seen in the browser
-            # capture: user/info authlevel 1 -> 2 after access.cgi). The page also loads the plant structure
-            # right before the detailed states, so do the same.
             await call("POST", "/spweco/access.cgi", {"code": code})
             await call("GET", "/spweco/plantstructure.cgi" + stamp())
             current = await active()
             want = set(zones or [])
             if action in (None, "check"):
                 return current, False
-            armed = set(current)
-            if (action == "activate" and want <= armed) or (action == "deactivate" and not (want & armed)):
-                return current, False
+            if current is not None:
+                armed = set(current)
+                if (action == "activate" and want <= armed) or (action == "deactivate" and not (want & armed)):
+                    return current, False
             await call("POST", f"/spweco/{action}.cgi", {"zone": sorted(want, reverse=True)})
+            if current is None:
+                return None, True  # ACK from the panel; the state cannot be read back
             for _ in range(8):
                 await asyncio.sleep(1.0)
                 current = await active()
-                armed = set(current)
+                armed = set(current or [])
                 if (action == "activate" and want <= armed) or (action == "deactivate" and not (want & armed)):
                     return current, True
             raise ElkronProtocolError(f"Stato dei settori non confermato dopo {action}: {current}")
@@ -858,6 +888,9 @@ class ElkronTcpClient:
             return await coro_factory()
         finally:
             if not was_paused:
+                # The panel needs a moment to release the web login, otherwise the
+                # integration's own login is refused and waits a minute.
+                await asyncio.sleep(3.0)
                 self.resume()
 
     async def read_state(self) -> dict:

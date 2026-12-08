@@ -49,11 +49,13 @@ class SectorControl:
         o = self._entry.options
         return bool(o.get(CONF_SECTOR_USER) and o.get(CONF_SECTOR_PWD_HASH) and o.get(CONF_SECTOR_CODE))
 
-    def _remember(self, zones: list[int]) -> None:
+    def _remember(self, zones: list[int] | None) -> None:
+        if zones is None:
+            return  # the panel did not give the sectors: keep what was known
         self.last_zones = zones
         self.last_zones_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
-    async def async_read(self) -> list[int]:
+    async def async_read(self) -> list[int] | None:
         """Armed sectors (read only; no command is sent)."""
         o = self._entry.options
         if not self.configured:
@@ -67,7 +69,7 @@ class SectorControl:
         self._remember(zones)
         return zones
 
-    async def async_command(self, action: str, zones) -> tuple[list[int], bool]:
+    async def async_command(self, action: str, zones) -> tuple[list[int] | None, bool]:
         """``action`` is "arm" or "disarm". Returns (armed sectors, command sent)."""
         wanted = clean_zones(zones)
         if not self.configured:

@@ -127,7 +127,7 @@ class FakePanel:
         if path == "/spweco/plantstructure.cgi":
             self.structure_loaded = True
         if path == "/spweco/detailedstates.cgi":
-            if not self.access_ok:
+            if not self.access_ok or getattr(self, "refuse_states", False):
                 return web.json_response({"result": "NAK", "title": path})
             body["data"] = {"activezone": sorted(self.active_zones), "sensorstate": [], "zonestate": []}
         if path == "/spweco/access.cgi":
@@ -391,6 +391,13 @@ async def main():
             await proto.web_sectors("127.0.0.1", "u", DBL, "999999"); raise AssertionError("read needs the code")
         except proto.ElkronCodeError:
             pass
+        # detailedstates refused for good: check passes, a command is sent without read-back
+        panel.refuse_states = True
+        panel.active_zones = {1, 2, 3, 4, 5, 6, 7, 8}
+        assert await proto.web_sectors("127.0.0.1", "u", DBL, "123456", "check") == (None, False)
+        assert await proto.web_sectors("127.0.0.1", "u", DBL, "123456", "deactivate", [7]) == (None, True)
+        assert panel.sector_cmds[-1] == ("deactivate", [7]) and panel.http_paths[-1] == "/user/logout.cgi"
+        panel.refuse_states = False
         assert proto.password_hash("p") == DBL
         print("web_sectors (read, deactivate, activate, no-op, wrong code, check): OK")
         proto.asyncio.sleep = sleep_real
