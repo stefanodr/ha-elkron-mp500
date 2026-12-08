@@ -158,7 +158,8 @@
       "sector_access_incomplete": "Inserisci utente, password e codice.",
       "sector_code_rejected": "La centrale ha rifiutato il codice utente.",
       "sectors_need_access": "Per usare i settori inserisci prima l'accesso in 'Accesso ai settori'.",
-      "invalid_sectors": "Settori non validi."
+      "invalid_sectors": "Settori non validi.",
+      "sector_failed": "Lettura dei settori dal Web Server non riuscita. Controlla il log."
     },
     "abort": {
       "schedule_unavailable": "Programmazione non disponibile."

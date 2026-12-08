@@ -123,7 +123,12 @@ class FakePanel:
             body["data"] = STRUCT
         if path == "/user/login.cgi":
             self.access_ok = False
+            self.structure_loaded = False
+        if path == "/spweco/plantstructure.cgi":
+            self.structure_loaded = True
         if path == "/spweco/detailedstates.cgi":
+            if not getattr(self, "structure_loaded", False):
+                return web.json_response({"result": "NAK", "title": path})
             body["data"] = {"activezone": sorted(self.active_zones), "sensorstate": [], "zonestate": []}
         if path == "/spweco/access.cgi":
             code = (await request.json()).get("code")

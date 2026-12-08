@@ -513,7 +513,7 @@ class ElkronOptionsFlow(config_entries.OptionsFlow):
             error = "web_login_failed"
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("Prova accesso utente Web Server fallita su %s: %r", host, err)
-            error = "web_failed"
+            error = "sector_failed"
         else:
             error = None
         if error:

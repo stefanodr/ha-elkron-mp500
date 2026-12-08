@@ -273,7 +273,9 @@ async def _web_user_call(http, base: str, method: str, path: str, payload: dict 
             raise ElkronAuthError("Utente o password del Web Server rifiutati")
         if path == "/spweco/access.cgi":
             raise ElkronCodeError("Codice utente rifiutato")
-        raise ElkronProtocolError(f"Comando rifiutato da {path}")
+        raise ElkronProtocolError(
+            f"Comando rifiutato da {path}: {json.dumps(result.get('data', ''), ensure_ascii=False)[:120]}"
+        )
     return result
 
 
@@ -307,14 +309,26 @@ async def web_sectors(
         async def call(method, path, payload=None):
             return await _web_user_call(http, base, method, path, payload)
 
+        def stamp() -> str:
+            return f"?_={int(time.time() * 1000)}"
+
         async def active() -> list[int]:
-            res = await call("GET", "/spweco/detailedstates.cgi")
+            res = await call("GET", "/spweco/detailedstates.cgi" + stamp())
             return sorted(int(z) for z in (res.get("data") or {}).get("activezone", []))
 
         await call("GET", "/sys/info.cgi")
         await call("POST", "/user/login.cgi", {"user": user, "pwd": pwd_hash})
         try:
-            current = await active()
+            # The web page always loads the plant structure right before asking for
+            # the detailed states (browser capture); a bare detailedstates.cgi was
+            # refused (NAK) on a real panel, so do the same.
+            await call("GET", "/spweco/plantstructure.cgi" + stamp())
+            try:
+                current = await active()
+            except ElkronProtocolError as err:
+                _LOGGER.debug("detailedstates rifiutato (%s), nuovo tentativo", err)
+                await asyncio.sleep(1.0)
+                current = await active()
             if action is None:
                 return current, False
             if action == "check":

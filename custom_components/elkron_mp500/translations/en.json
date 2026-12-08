@@ -158,7 +158,8 @@
       "sector_access_incomplete": "Enter user, password and code.",
       "sector_code_rejected": "The panel refused the user code.",
       "sectors_need_access": "To use sectors, first enter the access in 'Sectors access'.",
-      "invalid_sectors": "Invalid sectors."
+      "invalid_sectors": "Invalid sectors.",
+      "sector_failed": "Reading the sectors from the Web Server failed. Check the log."
     },
     "abort": {
       "schedule_unavailable": "Schedule not available."
