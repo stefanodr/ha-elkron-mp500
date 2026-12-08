@@ -332,14 +332,18 @@ async def web_sectors(
             return "; ".join(out)
 
         async def active() -> list[int] | None:
-            """Armed sectors, or None when detailedstates is refused (twice)."""
-            for attempt in range(2):
+            """Armed sectors, or None when detailedstates stays refused.
+
+            The panel may still be busy with the TCP service the integration has
+            just closed, so ask a few times, a couple of seconds apart.
+            """
+            for attempt in range(6):
                 try:
                     res = await call("GET", "/spweco/detailedstates.cgi" + stamp())
                     return sorted(int(z) for z in (res.get("data") or {}).get("activezone", []))
                 except ElkronProtocolError as err:
-                    if attempt == 0:
-                        await asyncio.sleep(1.0)
+                    if attempt < 5:
+                        await asyncio.sleep(2.0)
                         continue
                     _LOGGER.warning(
                         "Il Web Server non fornisce i settori inseriti (%s). Sessione: %s",
