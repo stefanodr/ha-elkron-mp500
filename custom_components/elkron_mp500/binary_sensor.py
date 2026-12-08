@@ -15,8 +15,11 @@ from .const import (
     ALARM_MEMORY_ENTITY_ID,
     INPUT_ALARM,
     INPUT_OPEN,
+    SECTOR_COUNT,
     input_entity_id,
+    sector_entity_id,
 )
+from .alarm import armed_sectors
 
 
 async def async_setup_entry(
@@ -48,6 +51,20 @@ async def async_setup_entry(
         for input_id in range(1, count + 1)
     )
     async_add_entities([ElkronAlarmMemorySensor(coordinator, entry)])
+    async_add_entities(
+        ElkronSectorSensor(
+            coordinator,
+            entry,
+            sector,
+            panel_sectors.get(str(sector), ""),
+            [
+                names.get(nid) or info.get("name", "") or f"Ingresso {nid}"
+                for nid, info in panel_sensors.items()
+                if sector in info.get("sectors", [])
+            ],
+        )
+        for sector in range(1, SECTOR_COUNT + 1)
+    )
 
 
 class ElkronInputSensor(CoordinatorEntity, BinarySensorEntity):
@@ -138,3 +155,35 @@ class ElkronAlarmMemorySensor(CoordinatorEntity, BinarySensorEntity):
     @property
     def extra_state_attributes(self):
         return {"ingressi": self.coordinator.data.get("alarm_memory", [])}
+
+
+class ElkronSectorSensor(CoordinatorEntity, BinarySensorEntity):
+    """On while the sector is armed (bit n-1 of the first byte of the global state)."""
+
+    _attr_should_poll = False
+
+    def __init__(self, coordinator, entry: ConfigEntry, sector: int, name: str, inputs: list[str]) -> None:
+        super().__init__(coordinator)
+        self._sector = sector
+        self._inputs = inputs
+        self._attr_unique_id = f"{entry.entry_id}_sector_{sector}"
+        self.entity_id = sector_entity_id(sector)
+        self._attr_name = f"Settore {sector} ({name}) inserito" if name else f"Settore {sector} inserito"
+        self._attr_device_info = {
+            "identifiers": {(DOMAIN, entry.entry_id)},
+            "name": "Elkron MP500",
+            "manufacturer": "Elkron",
+            "model": coordinator.client.model or "MP500 / IT500WEB",
+        }
+
+    @property
+    def is_on(self) -> bool:
+        return self._sector in armed_sectors(self.coordinator.data["global_state"])
+
+    @property
+    def icon(self) -> str:
+        return "mdi:shield-lock" if self.is_on else "mdi:shield-off-outline"
+
+    @property
+    def extra_state_attributes(self):
+        return {"ingressi": self._inputs} if self._inputs else {}

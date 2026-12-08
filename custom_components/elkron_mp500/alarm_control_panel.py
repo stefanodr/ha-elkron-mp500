@@ -27,6 +27,7 @@ from .const import (
     DOMAIN,
 )
 from .disarm_code import AttemptLimiter, verify_code
+from .alarm import armed_sectors
 from .protocol import STATE_ARMED, STATE_DISARMED
 
 _LOGGER = logging.getLogger(__name__)
@@ -98,7 +99,8 @@ class ElkronAlarmPanel(CoordinatorEntity, AlarmControlPanelEntity):
             "stato_grezzo": self.coordinator.data["global_state"].hex(" "),
             "cifre_digitate": len(self._digits),
             "ingressi_in_allarme": self.coordinator.data.get("alarm_inputs", []),
-            # Last sectors seen armed by a sector command or by a check (not polled).
+            "settori_inseriti": armed_sectors(self.coordinator.data["global_state"]),
+            # Last sectors read from the Web Server after a sector command (to compare).
             "settori_inseriti_ultimo_noto": self._sector_control.last_zones if self._sector_control else None,
             "settori_letti_alle": self._sector_control.last_zones_at if self._sector_control else None,
         }

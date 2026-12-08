@@ -60,5 +60,12 @@ CONNECTION_LOST_AFTER = 300  # seconds
 ISSUE_CONNECTION_LOST = "connection_lost"
 
 
+SECTOR_COUNT = 8
+
+
+def sector_entity_id(sector: int) -> str:
+    return f"binary_sensor.{ENTITY_PREFIX}_settore_{sector}"
+
+
 def input_entity_id(input_id: int) -> str:
     return f"binary_sensor.{ENTITY_PREFIX}_ingresso_{input_id}"

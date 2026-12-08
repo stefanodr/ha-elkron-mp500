@@ -110,10 +110,24 @@ async def main():
     )
     hass = SimpleNamespace(data={const.DOMAIN: {"e1": {"coordinator": coordinator, "client": None}}})
     await binary_sensor.async_setup_entry(hass, entry, lambda ents: created.extend(ents))
-    assert len(created) == 10 and type(created[9]).__name__ == "ElkronAlarmMemorySensor"
+    assert len(created) == 18 and type(created[9]).__name__ == "ElkronAlarmMemorySensor"
+    sector_sensors = created[10:]
+    assert all(type(x).__name__ == "ElkronSectorSensor" for x in sector_sensors)
     created = created[:9]
     s1, s2, s7, s9 = created[0], created[1], created[6], created[8]
     assert s1.name == "Ingresso 1 (Ingresso principale)", s1.name  # manual name wins
+    # sector sensors follow the first byte of the global state (bit n-1 = sector n)
+    from custom_components.elkron_mp500.alarm import armed_sectors
+    assert armed_sectors(b"\xff\x00") == [1, 2, 3, 4, 5, 6, 7, 8]
+    assert armed_sectors(b"\xbf\x00") == [1, 2, 3, 4, 5, 6, 8]  # captured with sector 7 disarmed
+    assert armed_sectors(b"\x00\x00") == []
+    coordinator.data["global_state"] = b"\xbf\x00"
+    st = {x.entity_id: x for x in sector_sensors}
+    assert st["binary_sensor.elkron_mp500_settore_7"].is_on is False
+    assert st["binary_sensor.elkron_mp500_settore_8"].is_on is True and st["binary_sensor.elkron_mp500_settore_1"].is_on is True
+    assert "Settore 7" in st["binary_sensor.elkron_mp500_settore_7"].name
+    assert st["binary_sensor.elkron_mp500_settore_7"].extra_state_attributes["ingressi"], "inputs of the sector listed"
+    coordinator.data["global_state"] = b"\x00\x00"
     assert s2.name == "Ingresso 2" and s2.extra_state_attributes == {"raw_state": 0, "allarme": False}  # not in the panel data
     assert s7.name == "Ingresso 7 (PORTA SECONDARIA)" and s7.is_on is True and s7.device_class == DC.DOOR
     assert s9.name == "Ingresso 9 (SENSORE VERANDA)" and s9.device_class == DC.MOTION
@@ -156,7 +170,7 @@ async def main():
     coordinator.data = {"inputs": [0] * 9, "global_state": b"\x00\x00"}
     panel = alarm_control_panel.ElkronAlarmPanel(coordinator, client, SimpleNamespace(entry_id="e1"))
     assert panel.entity_id == "alarm_control_panel.elkron_mp500_sistema"
-    assert panel.extra_state_attributes == {"sessioni_aperte": 3, "connessione_in_pausa": False, "stato_grezzo": "00 00", "cifre_digitate": 0, "ingressi_in_allarme": [], "settori_inseriti_ultimo_noto": None, "settori_letti_alle": None}
+    assert panel.extra_state_attributes == {"sessioni_aperte": 3, "connessione_in_pausa": False, "stato_grezzo": "00 00", "cifre_digitate": 0, "ingressi_in_allarme": [], "settori_inseriti": [], "settori_inseriti_ultimo_noto": None, "settori_letti_alle": None}
     A = alarm_control_panel.AlarmControlPanelState
     assert panel.state == A.DISARMED
     coordinator.data["global_state"] = b"\xff\x00"
@@ -198,7 +212,7 @@ async def main():
     coordinator.data = {"inputs": [6] + [0] * 8, "alarm_memory": [1]}
     await binary_sensor.async_setup_entry(hass, entry, lambda ents: sensors.extend(ents))
     assert sensors[0].is_on is True and sensors[0].extra_state_attributes["allarme"] is True  # 0x06 is open
-    assert sensors[-1].is_on is True and sensors[-1].extra_state_attributes == {"ingressi": [1]}
+    assert sensors[9].is_on is True and sensors[9].extra_state_attributes == {"ingressi": [1]}
     coordinator.data = {"inputs": [4] + [0] * 8, "alarm_memory": [1]}
     assert sensors[0].is_on is False  # 0x04: closed, only remembered
     print("alarm detection (bit 0x04, stale memory, restart): OK")

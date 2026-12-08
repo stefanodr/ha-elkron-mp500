@@ -34,3 +34,15 @@ class AlarmTracker:
             "triggered": bool(active),
             "alarm_memory": sorted(flagged),
         }
+
+
+def armed_sectors(global_state: bytes, count: int = 8) -> list[int]:
+    """Sectors armed according to the panel's global state (0x80 reply).
+
+    Seen on a real MP500/8: all sectors armed = ``ff 00``, all but sector 7 =
+    ``bf 00``, disarmed = ``00 00``. The first byte is a bit mask, sector n is
+    bit n-1 (0x01 = sector 1 ... 0x80 = sector 8). Only one sector (7) has been
+    checked so far.
+    """
+    mask = global_state[0] if global_state else 0
+    return [n for n in range(1, count + 1) if mask & (1 << (n - 1))]
