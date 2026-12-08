@@ -144,8 +144,13 @@ class ElkronCoordinator(DataUpdateCoordinator[dict]):
             self._update_connection_issue(True)
             return data
         except ElkronPausedError as err:
-            # On purpose: show the entities as unavailable, not as stale.
             self._update_connection_issue(False, paused=True)
+            if getattr(self.client, "auto_pause", False) and self._last_valid_data is not None:
+                # The integration itself stepped aside for a few seconds (sector
+                # command through the Web Server): keep the last state.
+                _LOGGER.debug("Lettura rimandata: pausa automatica per un comando web")
+                return self._last_valid_data
+            # On purpose (switch): show the entities as unavailable, not as stale.
             raise UpdateFailed(str(err)) from err
         except Exception as err:
             self._update_connection_issue(False)

@@ -415,6 +415,7 @@ class ElkronTcpClient:
         self.host = host
         self.port = port
         self.timeout = timeout
+        self.auto_pause = False  # paused by the integration itself (web session), not by the user
         self._login = {"plantid": plant_id, "code": tech_code}
         self._session_frame = build_session_frame(plant_id)
         self._start = readdress_frame(CMD_START, plant_id)
@@ -906,6 +907,7 @@ class ElkronTcpClient:
         """
         was_paused = self.paused
         if not was_paused:
+            self.auto_pause = True  # the entities keep their last state meanwhile
             await self.pause(pause_minutes)
         try:
             return await coro_factory()
@@ -915,6 +917,7 @@ class ElkronTcpClient:
                 # integration's own login is refused and waits a minute.
                 await asyncio.sleep(3.0)
                 self.resume()
+                self.auto_pause = False
 
     async def read_state(self) -> dict:
         """Read the state over one long-lived session (login + TCP kept open).
