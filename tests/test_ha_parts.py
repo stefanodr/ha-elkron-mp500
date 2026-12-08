@@ -888,3 +888,28 @@ async def _sector_services():
     print("sector services (code required to disarm): OK")
 
 _a.run(_sector_services())
+
+
+async def _sector_skip():
+    calls = []
+
+    async def fake_web(*a, **k):
+        calls.append(a[4:]); return [2, 3, 4, 5, 6, 7, 8], True
+    SEC.web_sectors = fake_web
+    coord = _N(last_update_success=True, data={"global_state": b"\xfe\x00"})
+    client = _N(host="h", paused=False)
+    async def run_web_session(f): return await f()
+    client.run_web_session = run_web_session
+    entry = _N(entry_id="e", options={CONF_SECTOR_USER: "u", CONF_SECTOR_PWD_HASH: "h", CONF_SECTOR_CODE: "1"}, data={})
+    sc = SEC.SectorControl(_N(data={}), entry, client, coord)
+    z, ex = await sc.async_command("disarm", [1]); assert ex is False and calls == [] and z == [2, 3, 4, 5, 6, 7, 8]
+    z, ex = await sc.async_command("arm", [2, 3]); assert ex is False and calls == []
+    z, ex = await sc.async_command("arm", [1]); assert ex is True and len(calls) == 1      # sector 1 is not armed: command sent
+    z, ex = await sc.async_command("disarm", [7]); assert ex is True and len(calls) == 2   # sector 7 is armed: command sent
+    coord.last_update_success = False                                                       # stale state: ask the panel
+    await sc.async_command("disarm", [1]); assert len(calls) == 3
+    coord.last_update_success = True; client.paused = True
+    await sc.async_command("disarm", [1]); assert len(calls) == 4
+    print("sector commands skipped when the polled state already matches: OK")
+
+_a.run(_sector_skip())

@@ -255,7 +255,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _close_on_stop))
 
-    sector_control = SectorControl(hass, entry, client)
+    sector_control = SectorControl(hass, entry, client, coordinator)
     scheduler = ElkronScheduler(hass, entry, coordinator, client, sector_control)
     await scheduler.async_load()
     scheduler.async_start()

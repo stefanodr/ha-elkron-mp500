@@ -17,6 +17,7 @@ import logging
 from datetime import datetime, timezone
 
 from .const import CONF_SECTOR_CODE, CONF_SECTOR_PWD_HASH, CONF_SECTOR_USER
+from .alarm import armed_sectors
 from .protocol import web_sectors
 
 _LOGGER = logging.getLogger(__name__)
@@ -36,10 +37,11 @@ def clean_zones(zones) -> list[int]:
 
 
 class SectorControl:
-    def __init__(self, hass, entry, client) -> None:
+    def __init__(self, hass, entry, client, coordinator=None) -> None:
         self.hass = hass
         self._entry = entry
         self._client = client
+        self._coordinator = coordinator
         self._lock = asyncio.Lock()
         self.last_zones: list[int] | None = None
         self.last_zones_at: str | None = None
@@ -54,6 +56,16 @@ class SectorControl:
             return  # the panel did not give the sectors: keep what was known
         self.last_zones = zones
         self.last_zones_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    def _known_armed(self) -> list[int] | None:
+        """Armed sectors from the panel state the integration polls, if it is fresh."""
+        c = self._coordinator
+        if c is None or not getattr(c, "last_update_success", False):
+            return None
+        raw = (c.data or {}).get("global_state")
+        if not raw or getattr(self._client, "paused", False):
+            return None
+        return armed_sectors(raw)
 
     async def async_read(self) -> list[int] | None:
         """Armed sectors (read only; no command is sent)."""
@@ -74,6 +86,12 @@ class SectorControl:
         wanted = clean_zones(zones)
         if not self.configured:
             raise SectorAccessMissing("Accesso utente al Web Server non configurato")
+        known = self._known_armed()
+        if known is not None:
+            done = set(wanted) <= set(known) if action == "arm" else not (set(wanted) & set(known))
+            if done:
+                _LOGGER.info("Settori %s già %s: nessun comando", wanted, "inseriti" if action == "arm" else "disinseriti")
+                return known, False
         o = self._entry.options
         verb = "activate" if action == "arm" else "deactivate"
         async with self._lock:
