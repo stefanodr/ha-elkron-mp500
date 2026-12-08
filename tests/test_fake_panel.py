@@ -146,7 +146,10 @@ class FakePanel:
             else:
                 self.active_zones -= set(zones)
         if path == "/sys/info.cgi":
-            body["data"] = {"cmodel": "ELKRON - MP500/8", "sysmode": 1}
+            polls = getattr(self, "sysmode2_polls", 0)
+            if polls:
+                self.sysmode2_polls = polls - 1
+            body["data"] = {"cmodel": "ELKRON - MP500/8", "sysmode": 2 if polls else 1}
         if path == "/user/clogin.cgi":
             creds = await request.json()
             self.clogins.append(creds)
@@ -398,6 +401,16 @@ async def main():
         assert await proto.web_sectors("127.0.0.1", "u", DBL, "123456", "deactivate", [7]) == (None, True)
         assert panel.sector_cmds[-1] == ("deactivate", [7]) and panel.http_paths[-1] == "/user/logout.cgi"
         panel.refuse_states = False
+        # module still in TCP service mode: wait (without sending commands) until it is idle again
+        panel.sysmode2_polls = 3
+        n = len(panel.http_paths)
+        zones, ex = await proto.web_sectors("127.0.0.1", "u", DBL, "123456")
+        assert panel.http_paths[n:].count("/sys/info.cgi") == 4 and zones is not None
+        assert panel.http_paths[n:].index("/user/login.cgi") > 3  # login only after sysmode is 1
+        panel.sysmode2_polls = 10**6  # never idle: stop waiting after mode_wait and go on
+        zones, ex = await proto.web_sectors("127.0.0.1", "u", DBL, "123456", mode_wait=9.0)
+        assert zones is not None
+        panel.sysmode2_polls = 0
         assert proto.password_hash("p") == DBL
         print("web_sectors (read, deactivate, activate, no-op, wrong code, check): OK")
         proto.asyncio.sleep = sleep_real

@@ -287,6 +287,7 @@ async def web_sectors(
     action: str | None = None,
     zones: list[int] | None = None,
     timeout: float = 10.0,
+    mode_wait: float = 150.0,
 ) -> tuple[list[int] | None, bool]:
     """One short user session on the Web Server: read (and optionally change) the sectors.
 
@@ -325,7 +326,7 @@ async def web_sectors(
             for path in ("/user/info.cgi", "/sys/info.cgi"):
                 try:
                     data = (await call("GET", path + stamp())).get("data") or {}
-                    keep = {k: v for k, v in data.items() if k in ("authlevel", "userid", "username", "sesstate")}
+                    keep = {k: v for k, v in data.items() if k in ("authlevel", "userid", "username", "sesstate", "sysmode")}
                     out.append(f"{path}={keep}")
                 except Exception as err:  # noqa: BLE001
                     out.append(f"{path}: {err!r}")
@@ -352,7 +353,25 @@ async def web_sectors(
                     )
             return None
 
-        await call("GET", "/sys/info.cgi")
+        # After the integration's own session the module stays in TCP service mode
+        # (sysmode 2) for a while; in the browser capture it was 1 (idle) and the
+        # web commands worked, while with sysmode 2 detailedstates and deactivate
+        # were refused. Wait, without sending anything, until it is back to 1.
+        waited = 0.0
+        sysmode = None
+        while True:
+            info = await call("GET", "/sys/info.cgi" + stamp())
+            sysmode = (info.get("data") or {}).get("sysmode")
+            if sysmode in (1, None) or waited >= mode_wait:
+                break
+            await asyncio.sleep(3.0)
+            waited += 3.0
+        if waited:
+            _LOGGER.warning(
+                "IT500WEB: modalità del modulo (sysmode) %s dopo %.0f s di attesa (1 = a riposo)",
+                sysmode,
+                waited,
+            )
         await call("POST", "/user/login.cgi", {"user": user, "pwd": pwd_hash})
         try:
             await call("POST", "/spweco/access.cgi", {"code": code})
@@ -878,7 +897,7 @@ class ElkronTcpClient:
         self.paused = False
         self._retry_at = 0.0
 
-    async def run_web_session(self, coro_factory, pause_minutes: float = 2):
+    async def run_web_session(self, coro_factory, pause_minutes: float = 5):
         """Run a user web session while the integration's own login is released.
 
         The panel serves one web login at a time, so the integration steps aside
