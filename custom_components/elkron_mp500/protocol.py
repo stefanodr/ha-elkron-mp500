@@ -360,7 +360,7 @@ async def web_sectors(
         waited = 0.0
         sysmode = None
         while True:
-            info = await call("GET", "/sys/info.cgi" + stamp())
+            info = await call("GET", "/sys/info.cgi")  # plain: the page adds ?_= only after login
             sysmode = (info.get("data") or {}).get("sysmode")
             if sysmode in (1, None) or waited >= mode_wait:
                 break

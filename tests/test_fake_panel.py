@@ -100,6 +100,8 @@ class FakePanel:
         self.http_paths.append(path)
         body = {"result": "ACK", "title": path}
         track = request.cookies.get("TRACKID")
+        if path == "/sys/info.cgi" and request.query_string and not getattr(self, "logged_in_web", False):
+            return web.Response(status=500, text="500")  # real panel: ?_= before login -> 500
         new_cookie = None
         if path == "/sys/info.cgi" and not track and self.strict_cookie:
             new_cookie = f"T{len(self.cookies) + 1}"
@@ -124,6 +126,9 @@ class FakePanel:
         if path == "/user/login.cgi":
             self.access_ok = False
             self.structure_loaded = False
+            self.logged_in_web = True
+        if path == "/user/logout.cgi":
+            self.logged_in_web = False
         if path == "/spweco/plantstructure.cgi":
             self.structure_loaded = True
         if path == "/spweco/detailedstates.cgi":
