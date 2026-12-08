@@ -296,7 +296,7 @@ async def web_sectors(
     deactivate.cgi {"zone":[n,...]}, POST /user/logout.cgi.
     ``action`` is "activate", "deactivate" or None (read only). Returns the
     (armed sectors, executed): the armed sectors read after the command (the panel needs a few seconds) and whether a command was sent (False when the sectors were already in the wanted state).
-    The user code is only sent when a command is made.
+    The user code is needed even to read (it raises the session level).
     """
     base = f"http://{host}"
     jar = aiohttp.CookieJar(unsafe=True)
@@ -319,27 +319,20 @@ async def web_sectors(
         await call("GET", "/sys/info.cgi")
         await call("POST", "/user/login.cgi", {"user": user, "pwd": pwd_hash})
         try:
-            # The web page always loads the plant structure right before asking for
-            # the detailed states (browser capture); a bare detailedstates.cgi was
-            # refused (NAK) on a real panel, so do the same.
+            # Right after the login the session is at authlevel 1 and detailedstates
+            # is refused (NAK). The user code (access.cgi) raises it to authlevel 2,
+            # as the page does, and then the sectors can be read (seen in the browser
+            # capture: user/info authlevel 1 -> 2 after access.cgi). The page also loads the plant structure
+            # right before the detailed states, so do the same.
+            await call("POST", "/spweco/access.cgi", {"code": code})
             await call("GET", "/spweco/plantstructure.cgi" + stamp())
-            try:
-                current = await active()
-            except ElkronProtocolError as err:
-                _LOGGER.debug("detailedstates rifiutato (%s), nuovo tentativo", err)
-                await asyncio.sleep(1.0)
-                current = await active()
-            if action is None:
-                return current, False
-            if action == "check":
-                # Credentials test: the code is verified, nothing is changed.
-                await call("POST", "/spweco/access.cgi", {"code": code})
-                return current, False
+            current = await active()
             want = set(zones or [])
+            if action in (None, "check"):
+                return current, False
             armed = set(current)
             if (action == "activate" and want <= armed) or (action == "deactivate" and not (want & armed)):
                 return current, False
-            await call("POST", "/spweco/access.cgi", {"code": code})
             await call("POST", f"/spweco/{action}.cgi", {"zone": sorted(want, reverse=True)})
             for _ in range(8):
                 await asyncio.sleep(1.0)

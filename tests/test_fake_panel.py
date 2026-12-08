@@ -127,7 +127,7 @@ class FakePanel:
         if path == "/spweco/plantstructure.cgi":
             self.structure_loaded = True
         if path == "/spweco/detailedstates.cgi":
-            if not getattr(self, "structure_loaded", False):
+            if not self.access_ok:
                 return web.json_response({"result": "NAK", "title": path})
             body["data"] = {"activezone": sorted(self.active_zones), "sensorstate": [], "zonestate": []}
         if path == "/spweco/access.cgi":
@@ -362,6 +362,7 @@ async def main():
         proto.asyncio.sleep = quick
         panel.active_zones = {1, 2, 3, 4, 5, 6, 7, 8}
         zones, ex = await proto.web_sectors("127.0.0.1", "u", DBL, "123456")
+        assert panel.http_paths[-4:] == ["/spweco/access.cgi", "/spweco/plantstructure.cgi", "/spweco/detailedstates.cgi", "/user/logout.cgi"], panel.http_paths[-4:]
         assert zones == [1, 2, 3, 4, 5, 6, 7, 8] and ex is False and panel.sector_cmds == []
         zones, ex = await proto.web_sectors("127.0.0.1", "u", DBL, "123456", "deactivate", [7])
         assert zones == [1, 2, 3, 4, 5, 6, 8] and ex is True and panel.sector_cmds[-1] == ("deactivate", [7]), panel.sector_cmds
@@ -384,6 +385,10 @@ async def main():
         assert ex is False and panel.active_zones == {1, 2, 3, 4, 5, 6}
         try:
             await proto.web_sectors("127.0.0.1", "u", DBL, "999999", "check"); raise AssertionError("code")
+        except proto.ElkronCodeError:
+            pass
+        try:
+            await proto.web_sectors("127.0.0.1", "u", DBL, "999999"); raise AssertionError("read needs the code")
         except proto.ElkronCodeError:
             pass
         assert proto.password_hash("p") == DBL

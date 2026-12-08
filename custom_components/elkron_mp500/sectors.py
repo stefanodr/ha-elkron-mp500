@@ -54,14 +54,14 @@ class SectorControl:
         self.last_zones_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
     async def async_read(self) -> list[int]:
-        """Armed sectors (read only; the user code is not sent)."""
+        """Armed sectors (read only; no command is sent)."""
         o = self._entry.options
-        if not (o.get(CONF_SECTOR_USER) and o.get(CONF_SECTOR_PWD_HASH)):
+        if not self.configured:
             raise SectorAccessMissing("Accesso utente al Web Server non configurato")
         async with self._lock:
             zones, _ = await self._client.run_web_session(
                 lambda: web_sectors(
-                    self._client.host, o[CONF_SECTOR_USER], o[CONF_SECTOR_PWD_HASH], o.get(CONF_SECTOR_CODE, "")
+                    self._client.host, o[CONF_SECTOR_USER], o[CONF_SECTOR_PWD_HASH], o[CONF_SECTOR_CODE]
                 )
             )
         self._remember(zones)
