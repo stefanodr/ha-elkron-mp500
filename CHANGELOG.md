@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.1
+**English**
+- **Schedule as a table.** The program switches have a new attribute `dettaglio` (time, action, weekdays, sectors, name, on/off of every slot). New card `dashboards/programmazione-tabella.yaml`: one table per program with a column for each weekday (L M M G V S D), the program switches on top, the armed sectors and the next run. Slots are still edited from Configure → Weekly schedule (a dashboard card cannot edit them).
+
+**Italiano**
+- **Programmazione a tabella.** Gli interruttori dei programmi hanno il nuovo attributo `dettaglio` (ora, azione, giorni, settori, nome, attiva/disattiva di ogni fascia). Nuova scheda `dashboards/programmazione-tabella.yaml`: una tabella per programma con una colonna per ogni giorno (L M M G V S D), gli interruttori dei programmi in alto, i settori inseriti e la prossima esecuzione. Le fasce si modificano ancora da Configura → Programmazione settimanale (una scheda della plancia non può modificarle).
+
 ## 1.8.0
 **English**
 - **Weekly schedule built into the integration**, replacing the panel's time programmer. Open the integration → Configure → *Weekly schedule*: add as many slots as you like, each with action (arm / disarm), time, weekdays, an optional name and an on/off flag. Arming slots skip an input that is open and tell you which one (persistent notification), unless the slot says to arm anyway; a slot does nothing if the alarm is already in the wanted state. Turn the panel's own programmer off so the two do not overlap.

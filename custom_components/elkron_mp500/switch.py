@@ -200,6 +200,18 @@ class ElkronProgramSwitch(SwitchEntity):
         return {
             "programma": self._program_id,
             "fasce": [describe(s) for s in self._scheduler.slots_of(self._program_id)],
+            # Structured copy of the slots, for tables on the dashboard.
+            "dettaglio": [
+                {
+                    "ora": s["time"],
+                    "azione": s["action"],
+                    "giorni": list(s["days"]),
+                    "settori": list(s.get("sectors") or []),
+                    "nome": s.get("name") or "",
+                    "attiva": bool(s.get("enabled", True)),
+                }
+                for s in self._scheduler.slots_of(self._program_id)
+            ],
             "prossima": (
                 {"alle": nxt[0].isoformat(timespec="minutes"), "fascia": describe(nxt[1])} if nxt else None
             ),
