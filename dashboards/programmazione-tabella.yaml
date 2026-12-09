@@ -15,7 +15,7 @@ cards:
       - entity: switch.elkron_mp500_programma_vacanza   # esempio: cambia o aggiungi i tuoi
   - type: markdown
     title: Programmazione settimanale
-    content: >-
+    content: |-
       {% set g = ['mon','tue','wed','thu','fri','sat','sun'] %}
       {% for s in states.switch if s.entity_id.startswith('switch.elkron_mp500_programma_') %}
       ### {{ s.name | replace('Programma ','') }} · {{ 'ATTIVO' if s.state == 'on' else 'spento' }}
