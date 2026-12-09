@@ -656,6 +656,14 @@ assert [x["id"] for x in S.due_slots([a, d], _dt(2026, 12, 9, 7, 25))] == [d["id
 a2 = dict(a, enabled=False); assert S.due_slots([a2], mon) == []
 
 
+
+def _stub_store(sch):
+    sch._store = _N(async_save=AsyncMock(), async_load=AsyncMock(return_value=None))
+    return sch
+
+S.VERIFY_DELAY = 0
+
+
 async def _sched_engine():
     class St:  # state of the panel
         raw = b"\x00\x00"; inputs = [0] * 8
@@ -665,7 +673,9 @@ async def _sched_engine():
     fired = []
     hass = _N(data={}, config=_N(config_dir="/tmp"), loop=None, states=_N(get=lambda e: None), bus=_N(async_fire=lambda ev, data: fired.append(data)))
     entry = _N(entry_id="e", options={}, data={})
-    sch = S.ElkronScheduler(hass, entry, coord, client)
+    sch = _stub_store(S.ElkronScheduler(hass, entry, coord, client))
+    async def _arm_effect(*a, **k): coord.data["global_state"] = b"\xff\x00"
+    client.arm.side_effect = _arm_effect
     arm = S.normalize_slot({"time": "23:45", "days": list(S.DAYS), "action": "arm"})
     dis = S.normalize_slot({"time": "7:25", "days": list(S.DAYS), "action": "disarm"})
     import homeassistant.components.persistent_notification as pn
@@ -689,7 +699,8 @@ async def _sched_engine():
     sch.enabled = False
     assert await sch.async_run(arm) == S.SKIPPED_OFF
     # a failing command is reported, not raised
-    sch.enabled = True; coord.data["inputs"] = [0] * 8; client.arm.side_effect = RuntimeError("boom")
+    sch.enabled = True; coord.data["inputs"] = [0] * 8; coord.data["global_state"] = b"\x00\x00"
+    client.arm.side_effect = RuntimeError("boom")
     assert await sch.async_run(arm) == S.FAILED
     # next run
     sch.slots = [arm, dis]
@@ -702,7 +713,17 @@ _a.run(_sched_engine())
 
 async def _sched_flow():
     class FakeSched:
-        def __init__(self): self.slots = []
+        def __init__(self):
+            self.slots = []; self.programs = [{"id": "normale", "name": "Normale", "enabled": True}]
+        def get_program(self, i): return next((p for p in self.programs if p["id"] == i), None)
+        def slots_of(self, i): return [x for x in self.slots if x["program"] == i]
+        async def async_add_program(self, name):
+            if any(p["name"] == name for p in self.programs): raise ValueError("program_exists")
+            self.programs.append({"id": name.lower(), "name": name, "enabled": True})
+        async def async_rename_program(self, i, name): self.get_program(i)["name"] = name
+        async def async_delete_program(self, i):
+            if len(self.programs) <= 1: raise ValueError("last_program")
+            self.programs = [p for p in self.programs if p["id"] != i]
         async def async_upsert(self, raw):
             slot = S.normalize_slot(raw); self.slots.append(slot); return slot
         async def async_delete(self, i): self.slots = [s for s in self.slots if s["id"] != i]
@@ -714,7 +735,7 @@ async def _sched_flow():
     menu = await flow.async_step_init()
     assert menu["type"] == "menu" and menu["menu_options"] == ["settings", "sectors", "schedule"], menu
     m = await flow.async_step_schedule()
-    assert m["menu_options"] == ["slot_add", "schedule_done"]
+    assert m["menu_options"] == ["slot_add", "program_add", "program_rename", "schedule_done"], m
     form = await flow.async_step_slot_add()
     assert form["type"] == "form"
     ok = {"action": "disarm", "time": "07:25:00", "days": ["mon", "tue"], "sectors": [], "arm_if_open": False}
@@ -729,6 +750,16 @@ async def _sched_flow():
     assert fs.slots[-1]["time"] == "08:00"
     await flow.async_step_slot_delete({"slot": sid})
     assert all(s["id"] != sid for s in fs.slots)
+    # programs
+    m = await flow.async_step_schedule(); assert "program_delete" not in m["menu_options"] and "program_add" in m["menu_options"]
+    assert "▸ Normale (attivo)" in m["description_placeholders"]["fasce"]
+    r = await flow.async_step_program_add({"name": "Vacanza"}); assert r["type"] == "menu" and len(fs.programs) == 2
+    r = await flow.async_step_program_add({"name": "Vacanza"}); assert r["errors"] == {"base": "program_exists"}
+    m = await flow.async_step_schedule(); assert "program_delete" in m["menu_options"]
+    f = await flow.async_step_program_rename({"program": "vacanza"}); assert f["step_id"] == "program_rename_name"
+    await flow.async_step_program_rename_name({"name": "Ferie"}); assert fs.get_program("vacanza")["name"] == "Ferie"
+    r = await flow.async_step_program_delete({"program": "vacanza", "confirm": False}); assert r["errors"] == {"base": "confirm_needed"}
+    r = await flow.async_step_program_delete({"program": "vacanza", "confirm": True}); assert r["type"] == "menu" and len(fs.programs) == 1
     done = await flow.async_step_schedule_done(); assert done["type"] == "create_entry"
     print("schedule options flow: OK")
 
@@ -785,7 +816,7 @@ async def _sectors():
     coord.data = {"global_state": b"\xff\x00", "inputs": [2, 0, 0, 0, 0, 0, 0, 0, 0]}  # only input 1 open
     fired = []
     h = _N(data={}, config=_N(config_dir="/tmp"), loop=None, states=_N(get=lambda e: None), bus=_N(async_fire=lambda ev, d: fired.append(d)))
-    sch = S.ElkronScheduler(h, entry, coord, Client(), sc)
+    sch = _stub_store(S.ElkronScheduler(h, entry, coord, Client(), sc))
     arm7 = S.normalize_slot({"time": "23:45", "days": list(S.DAYS), "action": "arm", "sectors": [7]})
     dis7 = S.normalize_slot({"time": "7:25", "days": list(S.DAYS), "action": "disarm", "sectors": [7]})
     assert "settori 7" in S.describe(arm7)
@@ -913,3 +944,66 @@ async def _sector_skip():
     print("sector commands skipped when the polled state already matches: OK")
 
 _a.run(_sector_skip())
+
+
+# ---- programs, history, post-arm check ----------------------------------------
+async def _programs():
+    coord = MagicMock(); coord.async_request_refresh = AsyncMock()
+    coord.data = {"global_state": b"\x00\x00", "inputs": [0] * 9}
+    client = MagicMock(); client.arm = AsyncMock(); client.disarm = AsyncMock()
+    h = _N(data={}, config=_N(config_dir="/tmp"), loop=None, states=_N(get=lambda e: None),
+           bus=_N(async_fire=lambda ev, d: None))
+    entry = _N(entry_id="e", options={const.CONF_ALLOW_SCHEDULED_DISARM: True}, data={})
+    sch = _stub_store(S.ElkronScheduler(h, entry, coord, client))
+    assert [p["id"] for p in sch.programs] == ["normale"]
+    added = []
+    sch.on_program_added = added.append
+    vac = await sch.async_add_program("Vacanza")
+    assert vac["id"] == "vacanza" and added == [vac]
+    for bad, key in (("  ", "invalid_program_name"), ("vacanza", "program_exists")):
+        try:
+            await sch.async_add_program(bad); raise SystemExit("accepted " + key)
+        except ValueError as e:
+            assert str(e) == key
+    assert (await sch.async_add_program("Vacanza 2"))["id"] == "vacanza_2"
+    a = await sch.async_upsert({"time": "23:45", "days": ["mon"], "action": "arm", "program": "normale"})
+    b = await sch.async_upsert({"time": "23:45", "days": ["mon"], "action": "arm", "program": "vacanza"})
+    assert sch.slots_of("vacanza") == [b]
+    mon = _dt(2026, 12, 7, 23, 45)
+    assert {x["id"] for x in S.due_slots(sch.slots, mon, sch.active_program_ids())} == {a["id"], b["id"]}
+    await sch.async_set_program_enabled("vacanza", False)
+    assert [x["id"] for x in S.due_slots(sch.slots, mon, sch.active_program_ids())] == [a["id"]]
+    assert sch.next_run(_dt(2026, 12, 7, 12, 0), "vacanza")[1]["id"] == b["id"]   # per-program view still works
+    # a slot of a program that is off does nothing
+    assert await sch.async_run(b) == S.SKIPPED_PROGRAM_OFF; client.arm.assert_not_called()
+    await sch.async_set_program_enabled("vacanza", True)
+    # arm command ok, but the panel reports a sector not armed -> armed_incomplete
+    async def _partial(*x, **k): coord.data["global_state"] = b"\xbf\x00"
+    client.arm.side_effect = _partial
+    import homeassistant.components.persistent_notification as pn
+    pn.async_create = lambda *x, **k: None
+    assert await sch.async_run(a) == S.ARMED_INCOMPLETE and sch.last_run["result"] == "armed_incomplete"
+    # sector slot: only its own sectors count
+    coord.data["global_state"] = b"\x00\x00"
+    s7 = S.normalize_slot({"time": "21:00", "days": ["mon"], "action": "arm", "sectors": [7]})
+    assert await sch._verify_armed(s7) == [7]
+    coord.data["global_state"] = b"\xbf\x00"
+    assert await sch._verify_armed(dict(s7, sectors=[1, 2])) == []
+    # history is kept (and saved)
+    assert len(sch.history) >= 2 and sch.history[-1]["result"] == "armed_incomplete"
+    # deleting a program removes its slots; the last program cannot be deleted
+    await sch.async_delete_program("vacanza")
+    assert sch.get_program("vacanza") is None and sch.slots_of("vacanza") == []
+    await sch.async_delete_program("vacanza_2")
+    try:
+        await sch.async_delete_program("normale"); raise SystemExit("deleted the last program")
+    except ValueError as e:
+        assert str(e) == "last_program"
+    # old stores (no programs) put every slot into "Normale"
+    sch._store.async_load = AsyncMock(return_value={"enabled": True, "slots": [
+        {"id": "x", "time": "7:25", "days": ["mon"], "action": "disarm"}]})
+    await sch.async_load()
+    assert [p["id"] for p in sch.programs] == ["normale"] and sch.slots[0]["program"] == "normale"
+    print("programs, history, post-arm check: OK")
+
+_a.run(_programs())

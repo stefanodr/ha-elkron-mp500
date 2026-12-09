@@ -339,6 +339,7 @@ class ElkronOptionsFlow(config_entries.OptionsFlow):
 
     # ---- weekly schedule ----------------------------------------------------
     _editing: str | None = None
+    _editing_program: str = ''
 
     async def async_step_schedule_done(self, user_input=None) -> FlowResult:
         # Slots are saved as they are edited; options are unchanged, so no reload.
@@ -362,17 +363,37 @@ class ElkronOptionsFlow(config_entries.OptionsFlow):
         options = ["slot_add"]
         if sched.slots:
             options += ["slot_edit", "slot_delete"]
+        options += ["program_add", "program_rename"]
+        if len(sched.programs) > 1:
+            options.append("program_delete")
         options.append("schedule_done")
-        summary = "\n".join(f"• {describe(s)}" for s in sched.slots) or "Nessuna fascia."
+        blocks = []
+        for p in sched.programs:
+            head = f"▸ {p['name']} ({'attivo' if p['enabled'] else 'spento'})"
+            lines = [f"   • {describe(sl)}" for sl in sched.slots_of(p["id"])] or ["   (nessuna fascia)"]
+            blocks.append("\n".join([head, *lines]))
+        summary = "\n".join(blocks)
         return self.async_show_menu(
             step_id="schedule",
             menu_options=options,
             description_placeholders={"fasce": summary},
         )
 
+    def _program_options(self) -> list[dict]:
+        return [{"value": p["id"], "label": p["name"]} for p in self._scheduler().programs]
+
     def _slot_form(self, step: str, defaults: dict, errors: dict | None = None) -> FlowResult:
+        sched = self._scheduler()
+        program_default = defaults.get("program")
+        if not sched.get_program(program_default or ""):
+            program_default = sched.programs[0]["id"]
         schema = vol.Schema(
             {
+                vol.Required("program", default=program_default): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=self._program_options(), mode=selector.SelectSelectorMode.DROPDOWN
+                    )
+                ),
                 vol.Required("action", default=defaults.get("action", ACTION_ARM)): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=list(ACTIONS),
@@ -522,3 +543,61 @@ class ElkronOptionsFlow(config_entries.OptionsFlow):
             title="",
             data={**base, CONF_SECTOR_USER: user, CONF_SECTOR_PWD_HASH: pwd_hash, CONF_SECTOR_CODE: code},
         )
+
+    # ---- programs ----------------------------------------------------------------
+    def _program_pick_schema(self, confirm: bool = False) -> vol.Schema:
+        fields = {
+            vol.Required("program"): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=self._program_options(), mode=selector.SelectSelectorMode.LIST
+                )
+            )
+        }
+        if confirm:
+            fields[vol.Required("confirm", default=False)] = bool
+        return vol.Schema(fields)
+
+    async def async_step_program_add(self, user_input=None) -> FlowResult:
+        schema = vol.Schema({vol.Required("name"): str})
+        if user_input is not None:
+            try:
+                await self._scheduler().async_add_program(user_input["name"])
+            except ValueError as err:
+                return self.async_show_form(step_id="program_add", data_schema=schema, errors={"base": str(err)})
+            return await self.async_step_schedule()
+        return self.async_show_form(step_id="program_add", data_schema=schema)
+
+    async def async_step_program_rename(self, user_input=None) -> FlowResult:
+        if user_input is not None:
+            self._editing_program = user_input["program"]
+            current = self._scheduler().get_program(self._editing_program)
+            return self.async_show_form(
+                step_id="program_rename_name",
+                data_schema=vol.Schema({vol.Required("name", default=current["name"] if current else ""): str}),
+            )
+        return self.async_show_form(step_id="program_rename", data_schema=self._program_pick_schema())
+
+    async def async_step_program_rename_name(self, user_input=None) -> FlowResult:
+        schema = vol.Schema({vol.Required("name"): str})
+        try:
+            await self._scheduler().async_rename_program(self._editing_program, (user_input or {}).get("name", ""))
+        except ValueError as err:
+            return self.async_show_form(step_id="program_rename_name", data_schema=schema, errors={"base": str(err)})
+        return await self.async_step_schedule()
+
+    async def async_step_program_delete(self, user_input=None) -> FlowResult:
+        if user_input is not None:
+            error = None
+            if not user_input.get("confirm"):
+                error = "confirm_needed"
+            else:
+                try:
+                    await self._scheduler().async_delete_program(user_input["program"])
+                except ValueError as err:
+                    error = str(err)
+            if error is None:
+                return await self.async_step_schedule()
+            return self.async_show_form(
+                step_id="program_delete", data_schema=self._program_pick_schema(True), errors={"base": error}
+            )
+        return self.async_show_form(step_id="program_delete", data_schema=self._program_pick_schema(True))

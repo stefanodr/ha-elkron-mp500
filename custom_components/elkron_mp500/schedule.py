@@ -10,6 +10,7 @@ web user, password and code in the options.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from datetime import datetime
@@ -18,8 +19,10 @@ from typing import Any
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.storage import Store
+from homeassistant.util import slugify
 
-from .const import CONF_ALLOW_SCHEDULED_DISARM, DOMAIN, input_entity_id
+from .alarm import armed_sectors
+from .const import CONF_ALLOW_SCHEDULED_DISARM, CONF_STRUCTURE, DOMAIN, SECTOR_COUNT, input_entity_id
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -29,12 +32,19 @@ ACTION_DISARM = "disarm"
 ACTIONS = (ACTION_ARM, ACTION_DISARM)
 EVENT_SCHEDULE_RUN = f"{DOMAIN}_schedule_run"
 MAX_SLOTS = 40
+MAX_PROGRAMS = 12
+DEFAULT_PROGRAM_ID = "normale"
+DEFAULT_PROGRAM_NAME = "Normale"
+MAX_HISTORY = 30
+VERIFY_DELAY = 10.0  # seconds after an arm command before the sectors are checked
 
 # result of a run (event field "result")
 DONE = "done"
 SKIPPED_STATE = "skipped_already"  # already in the wanted state
 SKIPPED_OPEN = "skipped_open_input"
 SKIPPED_OFF = "skipped_schedule_off"
+SKIPPED_PROGRAM_OFF = "skipped_program_off"
+ARMED_INCOMPLETE = "armed_incomplete"  # armed, but some sectors are not armed
 SKIPPED_NO_CODE_OPTION = "refused_disarm_not_allowed"
 FAILED = "failed"
 
@@ -77,14 +87,25 @@ def normalize_slot(raw: dict) -> dict:
         "days": days,
         "sectors": sectors,
         "arm_if_open": bool(raw.get("arm_if_open", False)),
+        "program": raw.get("program") or DEFAULT_PROGRAM_ID,
     }
 
 
-def due_slots(slots: list[dict], now: datetime) -> list[dict]:
-    """Enabled slots that fire at this minute of this weekday."""
+def due_slots(slots: list[dict], now: datetime, active_programs=None) -> list[dict]:
+    """Enabled slots that fire at this minute of this weekday.
+
+    ``active_programs``: ids of the programs that are on (None = do not filter).
+    """
     hhmm = now.strftime("%H:%M")
     day = DAYS[now.weekday()]
-    return [s for s in slots if s.get("enabled", True) and s["time"] == hhmm and day in s["days"]]
+    return [
+        s
+        for s in slots
+        if s.get("enabled", True)
+        and s["time"] == hhmm
+        and day in s["days"]
+        and (active_programs is None or s.get("program", DEFAULT_PROGRAM_ID) in active_programs)
+    ]
 
 
 def describe(slot: dict) -> str:
@@ -107,23 +128,107 @@ class ElkronScheduler:
         self._sector_control = sector_control
         self._store = Store(hass, 1, f"{DOMAIN}_schedule_{entry.entry_id}")
         self.slots: list[dict] = []
+        self.programs: list[dict] = [self._default_program()]
+        self.on_program_added = None  # set by the switch platform
         self.enabled = True
         self.last_run: dict | None = None
+        self.history: list[dict] = []  # last runs, kept across restarts
         self._unsub = None
         self._listeners: list = []
+
+    @staticmethod
+    def _default_program() -> dict:
+        return {"id": DEFAULT_PROGRAM_ID, "name": DEFAULT_PROGRAM_NAME, "enabled": True}
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
         self.enabled = bool(data.get("enabled", True))
+        # Stores written before programs existed have none: the slots go to "Normale".
+        self.programs = []
+        for raw in data.get("programs", []):
+            if isinstance(raw, dict) and raw.get("id") and raw.get("name"):
+                self.programs.append(
+                    {"id": str(raw["id"]), "name": str(raw["name"]), "enabled": bool(raw.get("enabled", True))}
+                )
+        if not self.programs:
+            self.programs = [self._default_program()]
+        self.history = [h for h in data.get("history", []) if isinstance(h, dict)][-MAX_HISTORY:]
+        self.last_run = self.history[-1] if self.history else None
         self.slots = []
         for raw in data.get("slots", []):
             try:
                 self.slots.append(normalize_slot(raw))
             except (ValueError, TypeError):
                 _LOGGER.warning("Fascia di programmazione ignorata (non valida): %s", raw)
+        known = {p["id"] for p in self.programs}
+        for slot in self.slots:
+            if slot["program"] not in known:  # program lost: do not drop the slot
+                slot["program"] = self.programs[0]["id"]
 
     def _data(self) -> dict:
-        return {"enabled": self.enabled, "slots": self.slots}
+        return {
+            "enabled": self.enabled,
+            "programs": self.programs,
+            "slots": self.slots,
+            "history": self.history,
+        }
+
+    # ---- programs -------------------------------------------------------
+    def get_program(self, program_id: str) -> dict | None:
+        return next((p for p in self.programs if p["id"] == program_id), None)
+
+    def program_enabled(self, program_id: str) -> bool:
+        p = self.get_program(program_id)
+        return bool(p and p["enabled"])
+
+    def active_program_ids(self) -> set[str]:
+        return {p["id"] for p in self.programs if p["enabled"]}
+
+    def slots_of(self, program_id: str) -> list[dict]:
+        return [s for s in self.slots if s["program"] == program_id]
+
+    async def async_add_program(self, name: str) -> dict:
+        name = (name or "").strip()
+        if not name:
+            raise ValueError("invalid_program_name")
+        if len(self.programs) >= MAX_PROGRAMS:
+            raise ValueError("too_many_programs")
+        if any(p["name"].casefold() == name.casefold() for p in self.programs):
+            raise ValueError("program_exists")
+        base = slugify(name) or "programma"
+        pid, n = base, 2
+        while self.get_program(pid):
+            pid, n = f"{base}_{n}", n + 1
+        program = {"id": pid, "name": name, "enabled": True}
+        self.programs.append(program)
+        await self.async_save()
+        if self.on_program_added:
+            self.on_program_added(program)
+        return program
+
+    async def async_rename_program(self, program_id: str, name: str) -> None:
+        name = (name or "").strip()
+        program = self.get_program(program_id)
+        if program is None or not name:
+            raise ValueError("invalid_program_name")
+        if any(p["id"] != program_id and p["name"].casefold() == name.casefold() for p in self.programs):
+            raise ValueError("program_exists")
+        program["name"] = name
+        await self.async_save()
+
+    async def async_delete_program(self, program_id: str) -> None:
+        """Delete a program and its slots (the last program cannot be deleted)."""
+        if len(self.programs) <= 1 or self.get_program(program_id) is None:
+            raise ValueError("last_program")
+        self.programs = [p for p in self.programs if p["id"] != program_id]
+        self.slots = [s for s in self.slots if s["program"] != program_id]
+        await self.async_save()  # the program's switch removes itself
+
+    async def async_set_program_enabled(self, program_id: str, enabled: bool) -> None:
+        program = self.get_program(program_id)
+        if program is not None:
+            program["enabled"] = bool(enabled)
+            await self.async_save()
 
     async def async_save(self) -> None:
         await self._store.async_save(self._data())
@@ -177,15 +282,24 @@ class ElkronScheduler:
         self.enabled = enabled
         await self.async_save()
 
-    def next_run(self, now: datetime) -> tuple[datetime, dict] | None:
-        """Next enabled slot after ``now`` (looks one week ahead)."""
+    def next_run(self, now: datetime, program_id: str | None = None) -> tuple[datetime, dict] | None:
+        """Next enabled slot after ``now`` (looks one week ahead).
+
+        Without ``program_id`` only slots of programs that are on count.
+        """
         from datetime import timedelta
 
+        active = self.active_program_ids()
         best = None
         for add in range(0, 8):
             day = now + timedelta(days=add)
             for s in self.slots:
                 if not s.get("enabled", True) or DAYS[day.weekday()] not in s["days"]:
+                    continue
+                if program_id is not None:
+                    if s["program"] != program_id:
+                        continue
+                elif s["program"] not in active:
                     continue
                 hh, mm = (int(x) for x in s["time"].split(":"))
                 at = day.replace(hour=hh, minute=mm, second=0, microsecond=0)
@@ -197,7 +311,7 @@ class ElkronScheduler:
 
     # ---- running --------------------------------------------------------
     async def _tick(self, now: datetime) -> None:
-        due = due_slots(self.slots, now)
+        due = due_slots(self.slots, now, self.active_program_ids())
         if not due:
             return
         # Several slots in the same minute: run them in time order, one at a time.
@@ -223,13 +337,33 @@ class ElkronScheduler:
             return None
         return bytes(raw[:2]) != b"\x00\x00"
 
+    def _sector_count(self) -> int:
+        sectors = (self._entry.options.get(CONF_STRUCTURE) or {}).get("sectors") or {}
+        return max(len(sectors), 0) or SECTOR_COUNT
+
+    async def _verify_armed(self, slot: dict) -> list[int]:
+        """After an arm command: sectors that should be armed but are not."""
+        await asyncio.sleep(VERIFY_DELAY)
+        await self._coordinator.async_request_refresh()
+        raw = (self._coordinator.data or {}).get("global_state")
+        if not raw:
+            return []
+        wanted = set(slot.get("sectors") or range(1, self._sector_count() + 1))
+        return sorted(wanted - set(armed_sectors(raw, max(self._sector_count(), 8))))
+
     async def async_run(self, slot: dict) -> str:
         result, detail = await self._execute(slot)
+        if result == DONE and slot["action"] == ACTION_ARM:
+            missing = await self._verify_armed(slot)
+            if missing:
+                result, detail = ARMED_INCOMPLETE, missing
         self.last_run = {
             "slot": describe(slot),
             "result": result,
-            "at": datetime.now().isoformat(timespec="seconds"),
+            "at": datetime.now().astimezone().isoformat(timespec="seconds"),
         }
+        self.history = (self.history + [self.last_run])[-MAX_HISTORY:]
+        await self._store.async_save(self._data())
         self.hass.bus.async_fire(
             EVENT_SCHEDULE_RUN,
             {
@@ -237,20 +371,26 @@ class ElkronScheduler:
                 "name": slot.get("name", ""),
                 "action": slot["action"],
                 "result": result,
-                "open_inputs": detail,
+                "program": slot.get("program", DEFAULT_PROGRAM_ID),
+                "open_inputs": detail if result == SKIPPED_OPEN else None,
+                "missing_sectors": detail if result == ARMED_INCOMPLETE else None,
             },
         )
-        if result in (FAILED, SKIPPED_OPEN, SKIPPED_NO_CODE_OPTION):
+        if result in (FAILED, SKIPPED_OPEN, SKIPPED_NO_CODE_OPTION, ARMED_INCOMPLETE):
             from homeassistant.components import persistent_notification
 
-            text = {
-                FAILED: "Comando non riuscito: " + str(detail),
-                SKIPPED_OPEN: "Allarme NON inserito, ingresso aperto: " + ", ".join(detail or []),
-                SKIPPED_NO_CODE_OPTION: (
+            items = ", ".join(str(x) for x in (detail or [])) if isinstance(detail, list) else str(detail)
+            if result == FAILED:
+                text = "Comando non riuscito: " + str(detail)
+            elif result == SKIPPED_OPEN:
+                text = "Allarme NON inserito, ingresso aperto: " + items
+            elif result == ARMED_INCOMPLETE:
+                text = "Inserimento eseguito ma questi settori NON risultano inseriti: " + items
+            else:
+                text = (
                     "Disinserimento programmato non eseguito: attiva nelle opzioni "
                     "\"Consenti il disinserimento senza codice alle automazioni\"."
-                ),
-            }[result]
+                )
             persistent_notification.async_create(
                 self.hass,
                 f"{describe(slot)}\n{text}",
@@ -278,6 +418,8 @@ class ElkronScheduler:
     async def _execute(self, slot: dict):
         if not self.enabled:
             return SKIPPED_OFF, None
+        if not self.program_enabled(slot.get("program", DEFAULT_PROGRAM_ID)):
+            return SKIPPED_PROGRAM_OFF, None
         armed = self._is_armed()
         try:
             if slot.get("sectors"):

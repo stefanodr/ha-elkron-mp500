@@ -85,12 +85,15 @@
       },
       "schedule": {
         "title": "Weekly schedule",
-        "description": "Slots, run by Home Assistant like the panel's programmer (turn the panel's own programmer off):\n\n{fasce}\n\nSwitch the whole schedule off with switch.elkron_mp500_programmazione (e.g. on holiday). Disarming slots need \"Allow disarming without a code from automations\" in Settings. A run missed because Home Assistant was off is not made up. Sectors: leave empty for the whole system (TCP channel); choose sectors to use the Web Server (needs 'Sectors access').",
+        "description": "Programs and their slots, run by Home Assistant like the panel's programmer (turn the panel's own programmer off). Each program has its own switch (switch.elkron_mp500_programma_<name>): only the programs that are on run. Switch the whole schedule off with switch.elkron_mp500_programmazione.\\n\\n{fasce}\\n\\nDisarming slots need 'Allow disarming without a code from automations' in Settings. A run missed because Home Assistant was off is not made up. Sectors: leave empty for the whole system (TCP channel); choose sectors to use the Web Server (needs 'Sectors access').",
         "menu_options": {
           "slot_add": "Add a slot",
           "slot_edit": "Edit a slot",
           "slot_delete": "Delete a slot",
-          "schedule_done": "Done"
+          "schedule_done": "Done",
+          "program_add": "Add a program",
+          "program_rename": "Rename a program",
+          "program_delete": "Delete a program (and its slots)"
         }
       },
       "slot_add": {
@@ -102,7 +105,8 @@
           "sectors": "Sectors (empty = all)",
           "arm_if_open": "Arm even if an input is open",
           "name": "Name (optional)",
-          "enabled": "Enabled"
+          "enabled": "Enabled",
+          "program": "Program"
         }
       },
       "slot_edit_form": {
@@ -114,7 +118,8 @@
           "sectors": "Sectors (empty = all)",
           "arm_if_open": "Arm even if an input is open",
           "name": "Name (optional)",
-          "enabled": "Enabled"
+          "enabled": "Enabled",
+          "program": "Program"
         }
       },
       "slot_edit": {
@@ -138,6 +143,33 @@
           "sector_code": "User code (empty = keep)",
           "clear_sector_access": "Remove the saved access"
         }
+      },
+      "program_add": {
+        "title": "Add a program",
+        "description": "Name of the program, for example Vacation. It gets its own on/off switch.",
+        "data": {
+          "name": "Name"
+        }
+      },
+      "program_rename": {
+        "title": "Rename a program",
+        "data": {
+          "program": "Program"
+        }
+      },
+      "program_rename_name": {
+        "title": "Rename a program",
+        "data": {
+          "name": "New name"
+        }
+      },
+      "program_delete": {
+        "title": "Delete a program",
+        "description": "Deletes the program and ALL its slots. The last program cannot be deleted.",
+        "data": {
+          "program": "Program",
+          "confirm": "Yes, delete the program and its slots"
+        }
       }
     },
     "error": {
@@ -159,7 +191,12 @@
       "sector_code_rejected": "The panel refused the user code.",
       "sectors_need_access": "To use sectors, first enter the access in 'Sectors access'.",
       "invalid_sectors": "Invalid sectors.",
-      "sector_failed": "Reading the sectors from the Web Server failed. Check the log."
+      "sector_failed": "Reading the sectors from the Web Server failed. Check the log.",
+      "invalid_program_name": "Enter a name.",
+      "program_exists": "A program with this name already exists.",
+      "too_many_programs": "Too many programs.",
+      "last_program": "The last program cannot be deleted.",
+      "confirm_needed": "Tick the box to confirm."
     },
     "abort": {
       "schedule_unavailable": "Schedule not available."

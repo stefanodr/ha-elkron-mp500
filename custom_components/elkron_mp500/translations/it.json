@@ -85,12 +85,15 @@
       },
       "schedule": {
         "title": "Programmazione settimanale",
-        "description": "Fasce eseguite da Home Assistant come il programmatore della centrale (spegni quello della centrale):\n\n{fasce}\n\nPuoi spegnere tutta la programmazione con switch.elkron_mp500_programmazione (es. in vacanza). Le fasce di disinserimento richiedono \"Consenti il disinserimento senza codice alle automazioni\" nelle Impostazioni. Un'esecuzione persa perché Home Assistant era spento non viene recuperata. Settori: vuoto = tutto l'impianto (canale TCP); scegli dei settori per usare il Web Server (serve 'Accesso ai settori').",
+        "description": "Programmi e relative fasce, eseguiti da Home Assistant come il programmatore della centrale (spegni quello della centrale). Ogni programma ha il suo interruttore (switch.elkron_mp500_programma_<nome>): girano solo i programmi accesi. Spegni tutta la programmazione con switch.elkron_mp500_programmazione.\\n\\n{fasce}\\n\\nLe fasce di disinserimento richiedono 'Consenti il disinserimento senza codice alle automazioni' nelle Impostazioni. Un'esecuzione persa perché Home Assistant era spento non viene recuperata. Settori: vuoto = tutto l'impianto (canale TCP); scegli dei settori per usare il Web Server (serve 'Accesso ai settori').",
         "menu_options": {
           "slot_add": "Aggiungi una fascia",
           "slot_edit": "Modifica una fascia",
           "slot_delete": "Elimina una fascia",
-          "schedule_done": "Fine"
+          "schedule_done": "Fine",
+          "program_add": "Aggiungi un programma",
+          "program_rename": "Rinomina un programma",
+          "program_delete": "Elimina un programma (e le sue fasce)"
         }
       },
       "slot_add": {
@@ -102,7 +105,8 @@
           "sectors": "Settori (vuoto = tutti)",
           "arm_if_open": "Inserisci anche con un ingresso aperto",
           "name": "Nome (facoltativo)",
-          "enabled": "Attiva"
+          "enabled": "Attiva",
+          "program": "Programma"
         }
       },
       "slot_edit_form": {
@@ -114,7 +118,8 @@
           "sectors": "Settori (vuoto = tutti)",
           "arm_if_open": "Inserisci anche con un ingresso aperto",
           "name": "Nome (facoltativo)",
-          "enabled": "Attiva"
+          "enabled": "Attiva",
+          "program": "Programma"
         }
       },
       "slot_edit": {
@@ -138,6 +143,33 @@
           "sector_code": "Codice utente (vuoto = tieni)",
           "clear_sector_access": "Rimuovi l'accesso salvato"
         }
+      },
+      "program_add": {
+        "title": "Aggiungi un programma",
+        "description": "Nome del programma, per esempio Vacanza. Avrà il suo interruttore acceso/spento.",
+        "data": {
+          "name": "Nome"
+        }
+      },
+      "program_rename": {
+        "title": "Rinomina un programma",
+        "data": {
+          "program": "Programma"
+        }
+      },
+      "program_rename_name": {
+        "title": "Rinomina un programma",
+        "data": {
+          "name": "Nuovo nome"
+        }
+      },
+      "program_delete": {
+        "title": "Elimina un programma",
+        "description": "Elimina il programma e TUTTE le sue fasce. L'ultimo programma non si può eliminare.",
+        "data": {
+          "program": "Programma",
+          "confirm": "Sì, elimina il programma e le sue fasce"
+        }
       }
     },
     "error": {
@@ -159,7 +191,12 @@
       "sector_code_rejected": "La centrale ha rifiutato il codice utente.",
       "sectors_need_access": "Per usare i settori inserisci prima l'accesso in 'Accesso ai settori'.",
       "invalid_sectors": "Settori non validi.",
-      "sector_failed": "Lettura dei settori dal Web Server non riuscita. Controlla il log."
+      "sector_failed": "Lettura dei settori dal Web Server non riuscita. Controlla il log.",
+      "invalid_program_name": "Inserisci un nome.",
+      "program_exists": "Esiste già un programma con questo nome.",
+      "too_many_programs": "Troppi programmi.",
+      "last_program": "L'ultimo programma non si può eliminare.",
+      "confirm_needed": "Spunta la casella per confermare."
     },
     "abort": {
       "schedule_unavailable": "Programmazione non disponibile."

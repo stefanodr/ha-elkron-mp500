@@ -1,0 +1,65 @@
+# Elkron MP500 - vista "Programmazione"
+# Dashboard -> modifica (matita) -> menu a tre puntini -> "Modifica in YAML"
+# e incolla questa vista dentro "views:" (oppure Aggiungi vista -> YAML).
+# Aggiungi / togli le righe degli interruttori dei tuoi programmi (uno per programma:
+# switch.elkron_mp500_programma_<nome>). Le fasce si modificano da
+# Impostazioni -> Dispositivi e servizi -> Elkron MP500 -> Configura -> Programmazione.
+title: Allarme
+path: allarme-programmazione
+icon: mdi:calendar-clock
+cards:
+  - type: vertical-stack
+    cards:
+      - type: entities
+        title: Programmi attivi
+        show_header_toggle: false
+        entities:
+          - entity: switch.elkron_mp500_programmazione
+            name: Programmazione (tutti i programmi)
+          - type: divider
+          - entity: switch.elkron_mp500_programma_normale
+          - entity: switch.elkron_mp500_programma_vacanza   # esempio: cambia o aggiungi i tuoi
+      - type: markdown
+        title: Fasce
+        content: >-
+          {% for s in states.switch
+               if s.entity_id.startswith('switch.elkron_mp500_programma_') %}
+          **{{ s.name }}** — {{ 'attivo' if s.state == 'on' else 'spento' }}
+          {% for f in s.attributes.fasce | default([]) %}
+          - {{ f }}
+          {%- endfor %}
+          {% if s.state == 'on' and s.attributes.prossima %}
+          _Prossima: {{ as_timestamp(s.attributes.prossima.alle) | timestamp_custom('%a %d/%m %H:%M') }}_
+          {% endif %}
+          {% endfor %}
+
+  - type: vertical-stack
+    cards:
+      - type: entity
+        entity: alarm_control_panel.elkron_mp500_sistema
+      - type: glance
+        title: Settori inseriti
+        show_state: true
+        columns: 4
+        entities:
+          - binary_sensor.elkron_mp500_settore_1
+          - binary_sensor.elkron_mp500_settore_2
+          - binary_sensor.elkron_mp500_settore_3
+          - binary_sensor.elkron_mp500_settore_4
+          - binary_sensor.elkron_mp500_settore_5
+          - binary_sensor.elkron_mp500_settore_6
+          - binary_sensor.elkron_mp500_settore_7
+          - binary_sensor.elkron_mp500_settore_8
+
+  - type: markdown
+    title: Ultime esecuzioni
+    content: >-
+      {% set h = state_attr('switch.elkron_mp500_programmazione', 'storico') or [] %}
+      {% if not h %}Nessuna esecuzione registrata.{% endif %}
+      {% for r in h %}
+      - {{ r.at[5:16] | replace('T', ' ') }} · {{ r.slot }} → **{{ r.result }}**
+      {%- endfor %}
+      <br>
+      _done = eseguito · skipped_already = già nello stato voluto · skipped_open_input = ingresso aperto ·
+      armed_incomplete = inserito ma manca qualche settore · skipped_program_off / skipped_schedule_off = spento ·
+      refused_disarm_not_allowed = manca l'opzione "senza codice" · failed = errore_
