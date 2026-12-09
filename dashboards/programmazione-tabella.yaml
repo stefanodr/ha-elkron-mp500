@@ -18,16 +18,19 @@ cards:
     content: |-
       {% set g = ['mon','tue','wed','thu','fri','sat','sun'] %}
       {% for s in states.switch if s.entity_id.startswith('switch.elkron_mp500_programma_') %}
-      ### {{ s.name | replace('Programma ','') }} · {{ 'ATTIVO' if s.state == 'on' else 'spento' }}
-      | Ora | Azione | Settori | L | M | M | G | V | S | D |
-      |:-:|:--|:--|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+      {% set on = s.state == 'on' %}
+      ### {{ '🟢' if on else '⚪' }} {{ s.name | replace('Elkron MP500 ', '') | replace('Programma ', '') }} · {{ 'IN FUNZIONE' if on else 'SPENTO (non gira)' }}
+      | Ora | Azione | Settori | Stato | L | M | M | G | V | S | D |
+      |:-:|:--|:--|:--|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
       {% for f in s.attributes.dettaglio | default([]) | sort(attribute='ora') -%}
-      | {{ f.ora }} | {{ '🔒 Inserisci' if f.azione == 'arm' else '🔓 Disinserisci' }}{{ '' if f.attiva else ' (off)' }} | {{ f.settori | join(', ') if f.settori else 'tutti' }} | {% for x in g %}{{ '●' if x in f.giorni else '·' }} |{% endfor %}
+      {% set run = on and f.attiva -%}
+      | {{ f.ora }} | {{ '🔒 Inserisci' if f.azione == 'arm' else '🔓 Disinserisci' }} | {{ f.settori | join(', ') if f.settori else 'tutti' }} | {{ 'attiva' if run else ('fascia disattivata' if not f.attiva else 'programma spento') }} | {% for x in g %}{{ ('●' if run else '○') if x in f.giorni else '·' }} |{% endfor %}
       {% endfor %}
       {% endfor %}
       {% for s in states.switch if s.entity_id.startswith('switch.elkron_mp500_programma_') and s.state == 'on' and s.attributes.prossima %}
       _Prossima: {{ as_timestamp(s.attributes.prossima.alle) | timestamp_custom('%a %d/%m %H:%M') }} · {{ s.attributes.prossima.fascia }}_
       {% endfor %}
+      _● = gira · ○ = non gira (programma spento o fascia disattivata) · · = giorno non previsto_
   - type: glance
     title: Settori inseriti
     show_state: true
