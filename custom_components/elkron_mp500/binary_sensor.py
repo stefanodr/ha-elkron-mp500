@@ -14,6 +14,7 @@ from .const import (
     DOMAIN,
     ALARM_MEMORY_ENTITY_ID,
     INPUT_ALARM,
+    INPUT_ISOLATED,
     INPUT_OPEN,
     SECTOR_COUNT,
     input_entity_id,
@@ -123,7 +124,11 @@ class ElkronInputSensor(CoordinatorEntity, BinarySensorEntity):
         if self._input_id > len(states):
             return {}
         value = states[self._input_id - 1]
-        attrs = {"raw_state": value, "allarme": bool(value & INPUT_ALARM)}
+        attrs = {
+            "raw_state": value,
+            "allarme": bool(value & INPUT_ALARM),
+            "isolato": bool(value & INPUT_ISOLATED),
+        }
         if self._sectors:
             attrs["settori"] = self._sectors
         return attrs

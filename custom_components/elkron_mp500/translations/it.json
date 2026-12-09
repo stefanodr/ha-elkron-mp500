@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Elkron MP500",
-        "description": "Connessione all'interfaccia locale IT500WEB. Se non hai cambiato i codici, lascia quelli di fabbrica. Utente e password del Web Server sono facoltativi: servono una sola volta (login di meno di un secondo) per leggere dalla centrale i nomi degli ingressi, e NON vengono salvati. Senza, gli ingressi si chiamano \"Ingresso 1, 2, 3...\" e puoi rinominarli dalle opzioni.",
+        "description": "Connessione all'interfaccia locale IT500WEB. Attenzione: finché l'integrazione è connessa la centrale NON invia notifiche al cloud Elkron (e-mail/app), allarmi veri compresi: usa l'evento o il blueprint di allarme dell'integrazione. Se non hai cambiato i codici, lascia quelli di fabbrica. Utente e password del Web Server sono facoltativi: servono una sola volta (login di meno di un secondo) per leggere dalla centrale i nomi degli ingressi, e NON vengono salvati. Senza, gli ingressi si chiamano \"Ingresso 1, 2, 3...\" e puoi rinominarli dalle opzioni.",
         "data": {
           "host": "Indirizzo IP IT500WEB",
           "port": "Porta TCP",

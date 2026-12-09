@@ -295,15 +295,16 @@ class ElkronOptionsFlow(config_entries.OptionsFlow):
             # own session any other login is refused (and the attempt would break it).
             # Leave the panel for the few seconds the name reading takes.
             client = self.hass.data.get(DOMAIN, {}).get(entry.entry_id, {}).get("client")
+
+            async def _read_names():
+                return await _web_structure(entry.data[CONF_HOST], web_user, web_password)
+
+            # run_web_session pauses the integration, keeps the entities' last state
+            # and waits for the panel to release the web login before reconnecting.
             if client is not None:
-                await client.pause(minutes=2)
-            try:
-                new_structure, error = await _web_structure(
-                    entry.data[CONF_HOST], web_user, web_password
-                )
-            finally:
-                if client is not None:
-                    client.resume()
+                new_structure, error = await client.run_web_session(_read_names, pause_minutes=2)
+            else:
+                new_structure, error = await _read_names()
             if error:
                 return self._form(
                     {

@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Elkron MP500",
-        "description": "Connection to the local IT500WEB interface. If you have not changed the codes, keep the factory ones. Web Server user and password are optional: they are used once (a login of less than a second) to read the input names from the panel, and are NOT stored. Without them inputs are called \"Ingresso 1, 2, 3...\" and can be renamed in the options.",
+        "description": "Connection to the local IT500WEB interface. Note: while the integration is connected the panel sends NO notifications to the Elkron cloud (e-mail/app), real alarms included: use the integration's alarm event or blueprint instead. If you have not changed the codes, keep the factory ones. Web Server user and password are optional: they are used once (a login of less than a second) to read the input names from the panel, and are NOT stored. Without them inputs are called \"Ingresso 1, 2, 3...\" and can be renamed in the options.",
         "data": {
           "host": "IT500WEB IP address",
           "port": "TCP port",

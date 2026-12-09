@@ -40,6 +40,10 @@ If you set a disarm code, DISARM opens a **numeric keypad** (services `elkron_mp
 - A recent Home Assistant (tested on 2026.10; automatic tests on 2026.2).
 - The module's TCP service on its default TCP port.
 
+## Before you install: no cloud notifications while connected
+
+While the integration is connected, the panel **stops sending notifications to the Elkron cloud** (e-mail and Hi-Connect/app push, for arming, disarming **and real alarms**): the panel reports `sendcloud: false` for as long as the local session is open. With the integration off or paused they come back. So do not rely on the Elkron app for intrusion alerts: use the **`event.elkron_mp500_allarme`** entity (`alarm_triggered`) or the `intrusion_alert` blueprint, which also work with partial arming. Pausing the connection (`switch.elkron_mp500_connessione`) restores the cloud notifications. Found by a user testing with a second client.
+
 ## Installation
 
 ### With HACS (recommended)

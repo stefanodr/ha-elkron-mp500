@@ -38,6 +38,10 @@ Se hai impostato il codice, DISINSERISCI apre un **tastierino numerico** (serviz
 - Home Assistant recente (provata con la 2026.10; i test automatici con la 2026.2).
 - Il servizio TCP del modulo sulla porta TCP predefinita.
 
+## Prima di installare: niente notifiche cloud mentre è connessa
+
+Finché l'integrazione è connessa, la centrale **smette di inviare notifiche al cloud Elkron** (e-mail e push dell'app Hi-Connect, per inserimento, disinserimento **e allarmi veri**): la centrale riporta `sendcloud: false` finché la sessione locale è aperta. Con l'integrazione spenta o in pausa tornano. Quindi non affidarti all'app Elkron per gli avvisi di intrusione: usa l'entità **`event.elkron_mp500_allarme`** (`alarm_triggered`) o il blueprint `intrusion_alert`, che funzionano anche con l'inserimento parziale. Mettere in pausa la connessione (`switch.elkron_mp500_connessione`) ripristina le notifiche cloud. Segnalato da un utente che l'ha provata con un secondo client.
+
 ## Installazione
 
 ### Con HACS (consigliata)

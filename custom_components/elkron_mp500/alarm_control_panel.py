@@ -136,11 +136,11 @@ class ElkronAlarmPanel(CoordinatorEntity, AlarmControlPanelEntity):
     @property
     def state(self) -> AlarmControlPanelState:
         raw = self.coordinator.data["global_state"]
+        # The panel keeps reporting "armed" while the siren sounds; the alarm
+        # shows only in the input bytes (see alarm.py). Also with partial arming.
+        if self.coordinator.data.get("triggered"):
+            return AlarmControlPanelState.TRIGGERED
         if raw[:2] == STATE_ARMED:
-            # The panel keeps reporting "armed" while the siren sounds; the
-            # alarm shows only in the input bytes (see alarm.py).
-            if self.coordinator.data.get("triggered"):
-                return AlarmControlPanelState.TRIGGERED
             return AlarmControlPanelState.ARMED_AWAY
         if raw[:2] == STATE_DISARMED:
             return AlarmControlPanelState.DISARMED

@@ -16,18 +16,23 @@ class AlarmTracker:
 
     def __init__(self) -> None:
         self._armed: bool | None = None
+        self._mask = 0
         self._stale: set[int] = set()
 
     def update(self, inputs: list[int], global_state: bytes) -> dict:
-        armed = global_state[:2] == STATE_ARMED
+        # Armed means at least one sector armed (partial arming included).
+        mask = global_state[0] if global_state else 0
+        armed = mask != 0 or global_state[:2] == STATE_ARMED
         flagged = {i for i, value in enumerate(inputs, 1) if value & INPUT_ALARM}
-        if armed and self._armed is False:
-            # Disarmed -> armed: memory left over from before is not a new alarm.
+        if armed and (self._armed is False or (self._armed and mask & ~self._mask)):
+            # Disarmed -> armed, or more sectors armed: memory left over from
+            # before is not a new alarm.
             self._stale = set(flagged)
         elif not armed:
             self._stale = set()
         self._stale &= flagged  # a bit that cleared is no longer stale
         self._armed = armed
+        self._mask = mask
         active = sorted(flagged - self._stale) if armed else []
         return {
             "alarm_inputs": active,

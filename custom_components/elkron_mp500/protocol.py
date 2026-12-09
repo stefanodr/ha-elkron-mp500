@@ -892,7 +892,11 @@ class ElkronTcpClient:
             self.paused = True
             self.resume_at = time.monotonic() + minutes * 60
             await self._teardown()
-        _LOGGER.info("Connessione alla centrale in pausa per %s minuti", minutes)
+        _LOGGER.info(
+            "Connessione alla centrale in pausa per %s minuti (%s)",
+            minutes,
+            "automatica, per una sessione web" if self.auto_pause else "richiesta dall'utente o dalla configurazione",
+        )
 
     def resume(self) -> None:
         self.paused = False

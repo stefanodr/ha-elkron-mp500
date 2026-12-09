@@ -128,10 +128,10 @@ async def main():
     assert "Settore 7" in st["binary_sensor.elkron_mp500_settore_7"].name
     assert st["binary_sensor.elkron_mp500_settore_7"].extra_state_attributes["ingressi"], "inputs of the sector listed"
     coordinator.data["global_state"] = b"\x00\x00"
-    assert s2.name == "Ingresso 2" and s2.extra_state_attributes == {"raw_state": 0, "allarme": False}  # not in the panel data
+    assert s2.name == "Ingresso 2" and s2.extra_state_attributes == {"raw_state": 0, "allarme": False, "isolato": False}  # not in the panel data
     assert s7.name == "Ingresso 7 (PORTA SECONDARIA)" and s7.is_on is True and s7.device_class == DC.DOOR
     assert s9.name == "Ingresso 9 (SENSORE VERANDA)" and s9.device_class == DC.MOTION
-    assert s9.extra_state_attributes == {"raw_state": 0, "allarme": False, "settori": ["7 - SETTORE SECONDARIO"]}, s9.extra_state_attributes
+    assert s9.extra_state_attributes == {"raw_state": 0, "allarme": False, "isolato": False, "settori": ["7 - SETTORE SECONDARIO"]}, s9.extra_state_attributes
     assert s7.icon is None and s2.icon == "mdi:door-closed"  # opening type: door icon follows state
     coordinator.data = {"inputs": [0, 0]}
     assert s7.is_on is None and s7.extra_state_attributes == {}
@@ -204,6 +204,22 @@ async def main():
     # first reading already armed and in alarm (e.g. Home Assistant restarted): treated as an alarm
     assert AlarmTracker().update([4] + [0] * 8, ARMED)["triggered"]
 
+    # partial arming: sector 2 only (02 00), PIR input 12 alarms, then disarm
+    P2 = b"\x02\x00"
+    t = AlarmTracker()
+    t.update([0] * 25, OFF)
+    assert t.update([0] * 25, P2)["triggered"] is False
+    r = t.update([0] * 11 + [4] + [0] * 13, P2)
+    assert r["triggered"] and r["alarm_inputs"] == [12], r
+    assert not t.update([0] * 11 + [4] + [0] * 13, OFF)["triggered"]
+    # old memory + more sectors armed later: not a new alarm
+    t = AlarmTracker()
+    t.update([4] + [0] * 8, OFF)
+    assert not t.update([4] + [0] * 8, b"\x01\x00")["triggered"]
+    assert not t.update([4] + [0] * 8, b"\x03\x00")["triggered"]
+
+    coordinator.data = {"inputs": [6] + [0] * 8, "global_state": b"\x02\x00", "triggered": True, "alarm_inputs": [1], "alarm_memory": [1]}
+    assert panel.state == A.TRIGGERED  # partial arming too
     coordinator.data = {"inputs": [6] + [0] * 8, "global_state": ARMED, "triggered": True, "alarm_inputs": [1], "alarm_memory": [1]}
     assert panel.state == A.TRIGGERED and panel.extra_state_attributes["ingressi_in_allarme"] == [1]
     coordinator.data["triggered"] = False
@@ -362,6 +378,13 @@ async def main():
 
         def resume(self):
             events.append("resume")
+
+        async def run_web_session(self, factory, pause_minutes=5):
+            events.append(("pause", pause_minutes))
+            try:
+                return await factory()
+            finally:
+                events.append("resume")
 
     async def fetch_events(host, user, pwd, timeout=8.0):
         events.append("fetch")

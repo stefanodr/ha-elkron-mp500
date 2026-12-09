@@ -36,6 +36,7 @@ MAX_NAMED_INPUTS = 16
 # in alarm, 04 closed again but remembered). Other bits are not known yet.
 INPUT_OPEN = 0x02
 INPUT_ALARM = 0x04
+INPUT_ISOLATED = 0x10  # input isolated from the technician menu ("Isolamento")
 
 # Input type = Home Assistant device class, so states read "Aperto/Chiuso" or
 # "Rilevato/Non rilevato" instead of "Acceso/Spento". Default: opening.
