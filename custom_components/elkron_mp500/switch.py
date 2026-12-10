@@ -114,7 +114,7 @@ class ElkronScheduleSwitch(SwitchEntity):
         self._scheduler = scheduler
         self._attr_unique_id = f"{entry.entry_id}_schedule"
         self.entity_id = "switch.elkron_mp500_programmazione"
-        self._attr_name = "Programmazione oraria"
+        self._attr_name = "Programmazione generale"
         self._attr_device_info = {"identifiers": {(DOMAIN, entry.entry_id)}}
 
     async def async_added_to_hass(self) -> None:

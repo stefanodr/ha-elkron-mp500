@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.2
+**English**
+- The master switch of the schedule (`switch.elkron_mp500_programmazione`) is now called "Programmazione generale" instead of "Programmazione oraria", which was misleading. The entity id does not change.
+
+**Italiano**
+- L'interruttore generale della programmazione (`switch.elkron_mp500_programmazione`) ora si chiama "Programmazione generale" invece di "Programmazione oraria", che era fuorviante. L'entity id non cambia.
+
 ## 1.8.1
 **English**
 - **Schedule as a table.** The program switches have a new attribute `dettaglio` (time, action, weekdays, sectors, name, on/off of every slot). New card `dashboards/programmazione-tabella.yaml`: one table per program with a column for each weekday (L M M G V S D), the program switches on top, the armed sectors and the next run. Slots are still edited from Configure → Weekly schedule (a dashboard card cannot edit them).
