@@ -34,6 +34,7 @@ from .const import (
 )
 from .alarm import AlarmTracker
 from .schedule import ElkronScheduler
+from .panel_lists import PanelLists
 from .sectors import SectorControl
 from .protocol import ElkronBackoffError, ElkronBusyError, ElkronPausedError, ElkronTcpClient
 
@@ -265,6 +266,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await scheduler.async_load()
     scheduler.async_start()
     entry.async_on_unload(scheduler.async_stop)
+    panel_lists = PanelLists(hass, entry, client, coordinator)
+    panel_lists.async_start()
+    entry.async_on_unload(panel_lists.async_stop)
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {
         "client": client,
@@ -272,6 +276,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "logins": counter,
         "scheduler": scheduler,
         "sectors": sector_control,
+        "panel_lists": panel_lists,
     }
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

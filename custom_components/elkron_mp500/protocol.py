@@ -279,6 +279,126 @@ async def _web_user_call(http, base: str, method: str, path: str, payload: dict 
     return result
 
 
+async def _wait_idle(call, mode_wait: float) -> None:
+    """Wait, without sending anything, until the module is back in idle mode.
+
+    After the integration's own session the module stays in TCP service mode
+    (sysmode 2) for a while; in the browser capture it was 1 (idle) and the web
+    commands worked, while with sysmode 2 detailedstates and deactivate were
+    refused.
+    """
+    waited = 0.0
+    sysmode = None
+    while True:
+        info = await call("GET", "/sys/info.cgi")  # plain: the page adds ?_= only after login
+        sysmode = (info.get("data") or {}).get("sysmode")
+        if sysmode in (1, None) or waited >= mode_wait:
+            break
+        await asyncio.sleep(3.0)
+        waited += 3.0
+    if waited:
+        _LOGGER.warning(
+            "IT500WEB: modalità del modulo (sysmode) %s dopo %.0f s di attesa (1 = a riposo)",
+            sysmode,
+            waited,
+        )
+
+
+def _panel_time(date) -> str | None:
+    """Panel clock of a list entry as ISO text (the clock may be wrong)."""
+    try:
+        return "20%02d-%02d-%02dT%02d:%02d:%02d" % (
+            int(date["YR"]), int(date["MT"]), int(date["DAY"]),
+            int(date["HR"]), int(date["MIN"]), int(date["SEC"]),
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def parse_panel_entries(items) -> list[dict]:
+    """Entries of getbreakings.cgi / getfailures.cgi, tolerant of missing keys.
+
+    Format taken from the fields the web page lists: CAT (category: 1 tamper,
+    2 alarm), DT (device type: 0 the panel, 1 an input), ID, NAME, CODE
+    (description in the module's language), DATE (panel clock).
+    """
+    out = []
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        out.append(
+            {
+                "categoria": item.get("CAT"),
+                "tipo_dispositivo": item.get("DT"),
+                "numero": item.get("ID"),
+                "nome": str(item.get("NAME", "")).strip(),
+                "descrizione": str(item.get("CODE", "")).strip(),
+                "ora_centrale": _panel_time(item.get("DATE")),
+            }
+        )
+    return out
+
+
+async def web_panel_lists(
+    host: str, user: str, pwd_hash: str, timeout: float = 10.0, mode_wait: float = 150.0
+) -> dict:
+    """One short user session: tamper, alarm memory and fault lists of the panel.
+
+    globalstates.cgi has the A flag (alarm memory *or* tamper) and F (fault);
+    only when they are set the lists getbreakings.cgi (category 1 tamper,
+    2 alarm) and getfailures.cgi are read. No user code is needed. The states
+    are fresh only once detailedstates.cgi answers, so that is read first.
+    """
+    base = f"http://{host}"
+    jar = aiohttp.CookieJar(unsafe=True)
+    async with aiohttp.ClientSession(
+        timeout=aiohttp.ClientTimeout(total=timeout),
+        cookie_jar=jar,
+        headers={
+            "User-Agent": "Home Assistant Elkron MP500",
+            "X-Requested-With": "XMLHttpRequest",
+            "Accept": "application/json, text/javascript, */*; q=0.01",
+            "Referer": f"{base}/spweco_3/",
+        },
+    ) as http:
+
+        async def call(method, path, payload=None):
+            return await _web_user_call(http, base, method, path, payload)
+
+        await _wait_idle(call, mode_wait)
+        await call("POST", "/user/login.cgi", {"user": user, "pwd": pwd_hash})
+        try:
+            await call("GET", "/spweco/plantstructure.cgi")
+            for attempt in range(6):
+                try:
+                    await call("GET", f"/spweco/detailedstates.cgi?_={int(time.time() * 1000)}")
+                    break
+                except ElkronProtocolError:
+                    if attempt == 5:
+                        # Go on: the lists are still read, possibly from stale states.
+                        _LOGGER.debug("detailedstates.cgi sempre rifiutato: lettura delle liste comunque")
+                        break
+                    await asyncio.sleep(2.0)
+            flags = (await call("GET", "/spweco/globalstates.cgi")).get("data") or {}
+            breakings, failures = [], []
+            if flags.get("A"):
+                breakings = parse_panel_entries((await call("GET", "/spweco/getbreakings.cgi")).get("data"))
+            if flags.get("F"):
+                failures = parse_panel_entries((await call("GET", "/spweco/getfailures.cgi")).get("data"))
+            return {
+                "allarmi": [e for e in breakings if e["categoria"] == 2],
+                "manomissioni": [e for e in breakings if e["categoria"] == 1],
+                "guasti": failures,
+                "flag_allarme": bool(flags.get("A")),
+                "flag_guasto": bool(flags.get("F")),
+            }
+        finally:
+            try:
+                await call("POST", "/user/logout.cgi", {})
+            except Exception as err:  # noqa: BLE001 - logout is best effort
+                _LOGGER.debug("Logout web IT500WEB non riuscito: %r", err)
+
+
 async def web_sectors(
     host: str,
     user: str,
@@ -353,25 +473,7 @@ async def web_sectors(
                     )
             return None
 
-        # After the integration's own session the module stays in TCP service mode
-        # (sysmode 2) for a while; in the browser capture it was 1 (idle) and the
-        # web commands worked, while with sysmode 2 detailedstates and deactivate
-        # were refused. Wait, without sending anything, until it is back to 1.
-        waited = 0.0
-        sysmode = None
-        while True:
-            info = await call("GET", "/sys/info.cgi")  # plain: the page adds ?_= only after login
-            sysmode = (info.get("data") or {}).get("sysmode")
-            if sysmode in (1, None) or waited >= mode_wait:
-                break
-            await asyncio.sleep(3.0)
-            waited += 3.0
-        if waited:
-            _LOGGER.warning(
-                "IT500WEB: modalità del modulo (sysmode) %s dopo %.0f s di attesa (1 = a riposo)",
-                sysmode,
-                waited,
-            )
+        await _wait_idle(call, mode_wait)
         await call("POST", "/user/login.cgi", {"user": user, "pwd": pwd_hash})
         try:
             await call("POST", "/spweco/access.cgi", {"code": code})

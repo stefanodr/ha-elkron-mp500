@@ -94,6 +94,8 @@ class FakePanel:
         self.user_code = "123456"
         self.access_ok = False  # set by access.cgi, cleared by login.cgi
         self.sector_cmds = []
+        self.breakings = []  # getbreakings.cgi entries (CAT 1 tamper, 2 alarm)
+        self.failures = []  # getfailures.cgi entries
 
     async def http(self, request):
         path = request.path
@@ -132,9 +134,15 @@ class FakePanel:
         if path == "/spweco/plantstructure.cgi":
             self.structure_loaded = True
         if path == "/spweco/detailedstates.cgi":
-            if not self.access_ok or getattr(self, "refuse_states", False):
+            if not (self.access_ok or getattr(self, "states_without_code", False)) or getattr(self, "refuse_states", False):
                 return web.json_response({"result": "NAK", "title": path})
             body["data"] = {"activezone": sorted(self.active_zones), "sensorstate": [], "zonestate": []}
+        if path == "/spweco/globalstates.cgi":
+            body["data"] = {"I": 0, "A": 1 if self.breakings else 0, "F": 1 if self.failures else 0, "O": 0, "X": 0}
+        if path == "/spweco/getbreakings.cgi":
+            body["data"] = self.breakings
+        if path == "/spweco/getfailures.cgi":
+            body["data"] = self.failures
         if path == "/spweco/access.cgi":
             code = (await request.json()).get("code")
             if code != self.user_code:
@@ -417,6 +425,25 @@ async def main():
         assert zones is not None
         panel.sysmode2_polls = 0
         assert proto.password_hash("p") == DBL
+        # tamper / alarm / fault lists: no user code needed, lists read only when the flags are set
+        panel.states_without_code = True
+        n = len(panel.http_paths)
+        res = await proto.web_panel_lists("127.0.0.1", "u", DBL)
+        assert res == {"allarmi": [], "manomissioni": [], "guasti": [], "flag_allarme": False, "flag_guasto": False}, res
+        assert "/spweco/getbreakings.cgi" not in panel.http_paths[n:] and panel.http_paths[-1] == "/user/logout.cgi"
+        panel.breakings = [
+            {"CAT": 1, "CODE": "Tamper", "DT": 1, "ID": 18, "NAME": "PIR cucina", "DATE": {"DAY": 9, "HR": 7, "MIN": 5, "MT": 12, "SEC": 3, "YR": 26}},
+            {"CAT": 2, "CODE": "Allarme", "DT": 1, "ID": 12, "NAME": "PIR sopra", "DATE": {}},
+        ]
+        panel.failures = [{"CAT": 0, "CODE": "Guasto PSTN", "DT": 0, "ID": 0, "NAME": "Centrale - UC"}]
+        res = await proto.web_panel_lists("127.0.0.1", "u", DBL)
+        assert [e["numero"] for e in res["manomissioni"]] == [18] and res["manomissioni"][0]["ora_centrale"] == "2026-12-09T07:05:03"
+        assert [e["numero"] for e in res["allarmi"]] == [12] and res["allarmi"][0]["ora_centrale"] is None
+        assert res["guasti"][0]["descrizione"] == "Guasto PSTN" and res["flag_allarme"] and res["flag_guasto"]
+        panel.states_without_code = False  # detailedstates refused: the lists are read anyway
+        assert (await proto.web_panel_lists("127.0.0.1", "u", DBL))["flag_guasto"]
+        panel.breakings, panel.failures = [], []
+        print("web_panel_lists (flags, tamper/alarm/fault, no code): OK")
         print("web_sectors (read, deactivate, activate, no-op, wrong code, check): OK")
         proto.asyncio.sleep = sleep_real
 

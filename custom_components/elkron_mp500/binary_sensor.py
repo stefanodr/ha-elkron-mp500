@@ -3,6 +3,7 @@ from __future__ import annotations
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_platform
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -52,6 +53,11 @@ async def async_setup_entry(
         for input_id in range(1, count + 1)
     )
     async_add_entities([ElkronAlarmMemorySensor(coordinator, entry)])
+    lists = hass.data[DOMAIN][entry.entry_id].get("panel_lists")
+    if lists is not None and lists.configured:
+        async_add_entities([ElkronTamperSensor(lists, entry), ElkronFaultSensor(lists, entry)])
+        platform = entity_platform.async_get_current_platform()
+        platform.async_register_entity_service("read_panel_lists", {}, "async_read_panel_lists")
     async_add_entities(
         ElkronSectorSensor(
             coordinator,
@@ -192,3 +198,63 @@ class ElkronSectorSensor(CoordinatorEntity, BinarySensorEntity):
     @property
     def extra_state_attributes(self):
         return {"ingressi": self._inputs} if self._inputs else {}
+
+
+class _ElkronListSensor(BinarySensorEntity):
+    """On while the panel lists something in the tamper / fault list (read from the Web Server)."""
+
+    _attr_should_poll = False
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _key = ""
+
+    def __init__(self, lists, entry: ConfigEntry) -> None:
+        self._lists = lists
+        self._attr_device_info = {"identifiers": {(DOMAIN, entry.entry_id)}}
+
+    async def async_added_to_hass(self) -> None:
+        self._lists.listeners.append(self.async_write_ha_state)
+
+    async def async_will_remove_from_hass(self) -> None:
+        if self.async_write_ha_state in self._lists.listeners:
+            self._lists.listeners.remove(self.async_write_ha_state)
+
+    @property
+    def is_on(self) -> bool | None:
+        data = self._lists.data
+        if data is None:
+            return None  # not read yet
+        return bool(data.get(self._key))
+
+    @property
+    def extra_state_attributes(self):
+        data = self._lists.data or {}
+        return {
+            "voci": data.get(self._key, []),
+            "letto_alle": self._lists.updated_at,
+            "ultimo_errore": self._lists.last_error,
+        }
+
+    async def async_read_panel_lists(self) -> None:
+        await self._lists.async_refresh()
+
+
+class ElkronTamperSensor(_ElkronListSensor):
+    _key = "manomissioni"
+    _attr_icon = "mdi:shield-alert"
+
+    def __init__(self, lists, entry: ConfigEntry) -> None:
+        super().__init__(lists, entry)
+        self._attr_unique_id = f"{entry.entry_id}_tamper"
+        self.entity_id = "binary_sensor.elkron_mp500_manomissione"
+        self._attr_name = "Manomissione"
+
+
+class ElkronFaultSensor(_ElkronListSensor):
+    _key = "guasti"
+    _attr_icon = "mdi:alert-circle"
+
+    def __init__(self, lists, entry: ConfigEntry) -> None:
+        super().__init__(lists, entry)
+        self._attr_unique_id = f"{entry.entry_id}_fault"
+        self.entity_id = "binary_sensor.elkron_mp500_guasto"
+        self._attr_name = "Guasto"

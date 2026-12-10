@@ -3,9 +3,13 @@
 ## 1.8.1
 **English**
 - **Schedule as a table.** The program switches have a new attribute `dettaglio` (time, action, weekdays, sectors, name, on/off of every slot). New card `dashboards/programmazione-tabella.yaml`: one table per program with a column for each weekday (L M M G V S D), the program switches on top, the armed sectors and the next run. Slots are still edited from Configure → Weekly schedule (a dashboard card cannot edit them).
+- **Tamper and fault sensors.** New `binary_sensor.elkron_mp500_manomissione` and `binary_sensor.elkron_mp500_guasto` with the list of entries (device, number, name, description, panel clock) in the attribute `voci`. They need *Sectors access* in the options (no user code). The lists are read from the Web Server once after start, when the inputs change in a way that can mean an alarm or a tamper (at most every 5 minutes) and with the new service `elkron_mp500.read_panel_lists` (use it in an automation at fixed times to catch a fault that leaves the inputs untouched). Each read steps the integration aside for a few seconds. The entries have not been checked on every panel yet.
+- README: after a hard kill of Home Assistant the panel keeps the old web session for about 2 minutes; the integration retries by itself.
 
 **Italiano**
 - **Programmazione a tabella.** Gli interruttori dei programmi hanno il nuovo attributo `dettaglio` (ora, azione, giorni, settori, nome, attiva/disattiva di ogni fascia). Nuova scheda `dashboards/programmazione-tabella.yaml`: una tabella per programma con una colonna per ogni giorno (L M M G V S D), gli interruttori dei programmi in alto, i settori inseriti e la prossima esecuzione. Le fasce si modificano ancora da Configura → Programmazione settimanale (una scheda della plancia non può modificarle).
+- **Sensori di manomissione e guasto.** Nuovi `binary_sensor.elkron_mp500_manomissione` e `binary_sensor.elkron_mp500_guasto` con l'elenco delle voci (dispositivo, numero, nome, descrizione, orologio della centrale) nell'attributo `voci`. Richiedono *Accesso ai settori* nelle opzioni (il codice utente non serve). Le liste si leggono dal Web Server una volta dopo l'avvio, quando gli ingressi cambiano in modo che può indicare un allarme o una manomissione (al massimo ogni 5 minuti) e con il nuovo servizio `elkron_mp500.read_panel_lists` (usalo in un'automazione a orari fissi per vedere un guasto che non tocca gli ingressi). Ogni lettura mette da parte l'integrazione per qualche secondo. Le voci non sono ancora verificate su ogni centrale.
+- README: dopo una chiusura brutale di Home Assistant la centrale tiene la vecchia sessione web per circa 2 minuti; l'integrazione riprova da sola.
 
 ## 1.8.0
 **English**

@@ -106,6 +106,7 @@ Gli `entity_id` sono fissi e non cambiano se rinomini gli ingressi: `alarm_contr
 - `switch.elkron_mp500_connessione`: acceso = integrazione collegata; spento = in pausa per pagina web/app. Attributi `login_totali`, `avvii` (avvii dell'integrazione) e `login_extra`.
 - `sensor.elkron_mp500_login_extra` (diagnostico): login oltre quello di ogni avvio; deve restare vicino a zero.
 - `binary_sensor.elkron_mp500_memoria_allarme`: acceso finché la centrale ricorda un allarme (attributo `ingressi`).
+- `binary_sensor.elkron_mp500_manomissione` e `binary_sensor.elkron_mp500_guasto` (solo se nelle opzioni è impostato *Accesso ai settori*; il codice utente non serve): accesi finché la centrale elenca una manomissione o un guasto. Attributi: `voci` (dispositivo, numero, nome, descrizione e orologio della centrale di ogni voce), `letto_alle`, `ultimo_errore`. Le liste arrivano dal Web Server, che non può funzionare insieme al login dell'integrazione, quindi non vengono lette di continuo: si leggono una volta dopo l'avvio, quando gli ingressi cambiano in modo che può indicare un allarme o una manomissione (al massimo ogni 5 minuti) e con il servizio `elkron_mp500.read_panel_lists`. Un guasto che non tocca gli ingressi compare solo alla lettura successiva: chiama il servizio da un'automazione a orari fissi (per esempio ogni ora). Ogni lettura mette da parte l'integrazione per qualche secondo (un login in più). Le voci vengono dalle liste del Web Server e non sono ancora verificate su ogni centrale.
 - `event.elkron_mp500_allarme`: genera `alarm_triggered` quando l'allarme parte e `alarm_stopped` quando finisce (attributo `ingressi`); un evento non si perde mai, nemmeno con un allarme breve.
 - Se la centrale non risponde da più di 5 minuti (e l'interruttore di connessione è acceso) compare una voce in **Riparazioni**.
 
@@ -155,6 +156,7 @@ Si usa il comando TCP di inserimento/disinserimento totale della centrale. **Ins
 | "Utente o password del Web Server non validi" | Stesse credenziali della pagina web del modulo. |
 | Sensori sempre "non disponibili" | Log di Home Assistant (`custom_components.elkron_mp500`); `sessioni_aperte`. |
 | Pagina web / app non entrano ("autenticazione fallita") | Spegni `switch.elkron_mp500_connessione`: la centrale tiene un solo accesso web alla volta. |
+| Dopo una chiusura brutale di Home Assistant (container terminato, mancanza di corrente) l'integrazione aspetta e riprova | La centrale tiene la vecchia sessione web per circa 2 minuti (`maxidle` 120) e rifiuta nuovi login. L'integrazione riprova da sola (10, 20, 40, 80 s): non serve fare nulla. Uno stop o un riavvio normale chiude la sessione correttamente. |
 | Inserimento: "Stato dopo il comando non confermato" | La centrale non ha cambiato stato (es. ingressi aperti che bloccano l'inserimento): controlla sulla centrale. |
 
 Per il log dettagliato aggiungi in `configuration.yaml`:

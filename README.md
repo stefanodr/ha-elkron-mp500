@@ -108,6 +108,7 @@ Entity ids are fixed and do not change if you rename the inputs: `alarm_control_
 - `switch.elkron_mp500_connessione`: on = integration connected; off = paused so the web page/app can log in. Attributes `login_totali`, `avvii` (starts of the integration) and `login_extra`.
 - `sensor.elkron_mp500_login_extra` (diagnostic): logins beyond the one each start makes; it should stay close to zero.
 - `binary_sensor.elkron_mp500_memoria_allarme`: on while the panel remembers an alarm (attribute `ingressi`).
+- `binary_sensor.elkron_mp500_manomissione` and `binary_sensor.elkron_mp500_guasto` (only if *Sectors access* is set in the options; no user code needed): on while the panel lists a tamper or a fault. Attributes: `voci` (device, number, name, description and panel clock of every entry), `letto_alle`, `ultimo_errore`. The lists come from the Web Server, which cannot run together with the integration's own login, so they are not polled: they are read once after start, when the inputs change in a way that can mean an alarm or a tamper (at most every 5 minutes), and with the service `elkron_mp500.read_panel_lists`. A fault that leaves the inputs untouched shows only at the next read: call the service from an automation at fixed times (for example every hour). Each read steps the integration aside for a few seconds (one extra login). The entries come from the Web Server lists and have not been checked on every panel yet.
 - `event.elkron_mp500_allarme`: fires `alarm_triggered` when the alarm starts and `alarm_stopped` when it ends (attribute `ingressi`); an event is never missed, even for a short alarm.
 - If the panel does not answer for more than 5 minutes (and the connection switch is on), a **Repairs** entry appears in Home Assistant.
 
@@ -158,6 +159,7 @@ It uses the panel's total arm/disarm TCP command. **Total arming and disarming a
 | "Invalid Web Server user or password" | Same credentials as the module's web page. |
 | Sensors always "unavailable" | Home Assistant log (`custom_components.elkron_mp500`); `sessioni_aperte`. |
 | Web page / app cannot log in ("authentication failed") | Turn off `switch.elkron_mp500_connessione`: the panel holds one web login at a time. |
+| After a hard kill of Home Assistant (container killed, power cut) the integration waits and retries | The panel keeps the old web session for about 2 minutes (`maxidle` 120) and refuses new logins meanwhile. The integration retries by itself (10, 20, 40, 80 s): no action needed. A normal stop or restart logs out cleanly. |
 | Arming: "State after the command not confirmed" | The panel did not change state (e.g. open inputs blocking arming): check on the panel. |
 
 For a detailed log add to `configuration.yaml`:

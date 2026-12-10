@@ -88,3 +88,14 @@ disarm_sectors:
       required: false
       selector:
         text:
+
+read_panel_lists:
+  name: Leggi manomissioni e guasti
+  description: >
+    Legge dal Web Server le liste di manomissioni e guasti della centrale e aggiorna i sensori
+    Manomissione e Guasto. Libera per qualche secondo la connessione dell'integrazione. Richiede
+    l'accesso utente nelle opzioni (Settori). Utile in un'automazione a orari fissi.
+  target:
+    entity:
+      integration: elkron_mp500
+      domain: binary_sensor

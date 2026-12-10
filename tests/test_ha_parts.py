@@ -1030,3 +1030,47 @@ async def _programs():
     print("programs, history, post-arm check: OK")
 
 _a.run(_programs())
+
+
+# ---- tamper / fault lists from the Web Server -----------------------------------
+async def _lists():
+    from custom_components.elkron_mp500 import panel_lists as PL
+
+    assert PL.input_signature([0, 2, 0x12, 0x10]) == ()  # open / isolated: no read
+    assert PL.input_signature([0, 4, 0, 9]) == ((2, 4), (4, 9))  # alarm memory, tamper bits
+    answers = []
+
+    async def fake_run(factory):
+        return await factory()
+
+    async def fake_lists(host, user, pwd, **k):
+        answers.append((host, user, pwd))
+        return {"allarmi": [], "manomissioni": [{"numero": 18, "nome": "PIR"}], "guasti": [], "flag_allarme": True, "flag_guasto": False}
+
+    PL.web_panel_lists = fake_lists
+    client = _N(host="h", paused=False, run_web_session=fake_run)
+    h = _N(data={}, loop=None)
+    entry = _N(entry_id="e", options={}, data={})
+    lists = PL.PanelLists(h, entry, client, MagicMock())
+    assert lists.configured is False and await lists.async_refresh() is None and answers == []
+    entry.options = {const.CONF_SECTOR_USER: "u", const.CONF_SECTOR_PWD_HASH: "x"}  # no user code needed
+    assert lists.configured
+    tamper = binary_sensor.ElkronTamperSensor(lists, entry)
+    fault = binary_sensor.ElkronFaultSensor(lists, entry)
+    tamper.async_write_ha_state = fault.async_write_ha_state = lambda: None
+    assert tamper.is_on is None and fault.is_on is None  # not read yet
+    await tamper.async_added_to_hass(); await fault.async_added_to_hass()
+    await tamper.async_read_panel_lists()
+    assert answers == [("h", "u", "x")] and tamper.is_on is True and fault.is_on is False
+    assert tamper.extra_state_attributes["voci"][0]["numero"] == 18 and tamper.extra_state_attributes["letto_alle"]
+    assert tamper.entity_id == "binary_sensor.elkron_mp500_manomissione" and fault.entity_id == "binary_sensor.elkron_mp500_guasto"
+
+    async def boom(*a, **k):
+        raise RuntimeError("module busy")
+
+    PL.web_panel_lists = boom
+    await lists.async_refresh()
+    assert tamper.is_on is True and "module busy" in tamper.extra_state_attributes["ultimo_errore"]  # keeps the last data
+    print("tamper / fault lists: OK")
+
+_a.run(_lists())
