@@ -62,6 +62,7 @@ class LoginCounter:
         self._store = Store(hass, 1, f"{DOMAIN}_logins_{entry_id}")
         self.count = 0
         self.starts = 0
+        self.web = 0  # planned web sessions (sector commands, lists): their login is expected
         self.since = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
     async def async_load(self) -> None:
@@ -75,14 +76,19 @@ class LoginCounter:
             self.count = 0
             self.since = datetime.now(timezone.utc).isoformat(timespec="seconds")
         self.starts = int(data.get("starts", 0)) if "starts" in data else 0
+        self.web = int(data.get("web", 0)) if "starts" in data else 0
 
     def _data(self) -> dict:
-        return {"count": self.count, "starts": self.starts, "since": self.since}
+        return {"count": self.count, "starts": self.starts, "web": self.web, "since": self.since}
 
     @property
     def extra(self) -> int:
-        """Logins beyond the one each start of the integration makes."""
-        return max(0, self.count - self.starts)
+        """Logins beyond the one each start makes and those after a planned web session."""
+        return max(0, self.count - self.starts - self.web)
+
+    def register_web_session(self) -> None:
+        self.web += 1
+        self._store.async_delay_save(self._data, 30)
 
     def register_start(self) -> None:
         self.starts += 1
@@ -95,6 +101,7 @@ class LoginCounter:
     def reset(self) -> None:
         self.count = 0
         self.starts = 0
+        self.web = 0
         self.since = datetime.now(timezone.utc).isoformat(timespec="seconds")
         self._store.async_delay_save(self._data, 1)
 
@@ -243,6 +250,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await counter.async_load()
     counter.register_start()
     client.on_login = counter.increment
+    client.on_web_session = counter.register_web_session
+
+    # A hard kill leaves our web login open on the panel for about 2 minutes, and the
+    # next login would be refused: the cookie is kept so that session can be closed.
+    session_store = Store(hass, 1, f"{DOMAIN}_session_{entry.entry_id}")
+    stale = (await session_store.async_load() or {}).get("trackid")
+    if stale:
+        await client.release_stale_session(stale)
+        await session_store.async_save({"trackid": None})
+
+    def _remember_session(value) -> None:
+        hass.async_create_task(session_store.async_save({"trackid": value}))
+
+    client.on_trackid = _remember_session
 
     try:
         await coordinator.async_config_entry_first_refresh()

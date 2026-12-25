@@ -73,6 +73,7 @@ class ElkronConnectionSwitch(CoordinatorEntity, SwitchEntity):
         attrs = {
             "login_totali": self._logins.count,
             "avvii": self._logins.starts,
+            "sessioni_web": self._logins.web,
             "login_extra": self._logins.extra,
             "contatore_dal": self._logins.since,
         }

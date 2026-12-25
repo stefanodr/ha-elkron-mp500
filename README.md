@@ -97,7 +97,7 @@ The panel accepts **one web login at a time** and writes every login to its hist
 - if a reading fails, shows the last valid state for 90 seconds, then the entities become unavailable;
 - also makes a web login to read the names; it lasts less than a second and is closed immediately.
 
-The switch has **`login_totali`** and **`contatore_dal`** attributes: logins made by the integration since you last reset the counter. After restarting the panel call the `elkron_mp500.reset_login_counter` service: that shows how many logins the panel can take. The `Sistema` entity has `sessioni_aperte` (sessions since Home Assistant started); with a held session it should stay low.
+The switch has **`login_totali`** and **`contatore_dal`** attributes: logins made by the integration since you last reset the counter. After restarting the panel call the `elkron_mp500.reset_login_counter` service: that shows how many logins the panel can take. The switch also has `sessioni_web` (planned web sessions, whose login is not counted as extra). The `Sistema` entity has `sessioni_aperte` (sessions since Home Assistant started); with a held session it should stay low.
 
 ## Entities
 Entity ids are fixed and do not change if you rename the inputs: `alarm_control_panel.elkron_mp500_sistema` and `binary_sensor.elkron_mp500_ingresso_1`, `..._2`, ... Use them in dashboards and automations.
@@ -159,7 +159,7 @@ It uses the panel's total arm/disarm TCP command. **Total arming and disarming a
 | "Invalid Web Server user or password" | Same credentials as the module's web page. |
 | Sensors always "unavailable" | Home Assistant log (`custom_components.elkron_mp500`); `sessioni_aperte`. |
 | Web page / app cannot log in ("authentication failed") | Turn off `switch.elkron_mp500_connessione`: the panel holds one web login at a time. |
-| After a hard kill of Home Assistant (container killed, power cut) the integration waits and retries | The panel keeps the old web session for about 2 minutes (`maxidle` 120) and refuses new logins meanwhile. The integration retries by itself (10, 20, 40, 80 s): no action needed. A normal stop or restart logs out cleanly. |
+| After a hard kill of Home Assistant (container killed, power cut) the integration waits and retries | The panel keeps the old web session for about 2 minutes (`maxidle` 120). Since 1.9.0 the integration closes it at the next start using the cookie it saved; if that fails it retries by itself (10, 20, 40, 80 s): no action needed. A normal stop or restart logs out cleanly. |
 | Arming: "State after the command not confirmed" | The panel did not change state (e.g. open inputs blocking arming): check on the panel. |
 
 For a detailed log add to `configuration.yaml`:

@@ -95,7 +95,7 @@ La centrale accetta **un solo accesso web alla volta**, e ogni login viene scrit
 - se la lettura fallisce, mostra l'ultimo stato valido per 90 secondi, poi le entità diventano non disponibili;
 - fa un login web anche per leggere i nomi, dura meno di un secondo e viene chiuso subito.
 
-L'interruttore ha gli attributi **`login_totali`** e **`contatore_dal`**: i login fatti dall'integrazione dall'ultima volta che hai azzerato il contatore. Dopo aver riavviato la centrale chiama il servizio `elkron_mp500.reset_login_counter`: così si vede quanti login la centrale regge. L'entità `Sistema` ha `sessioni_aperte` (sessioni dall'avvio di Home Assistant); con la sessione tenuta aperta deve restare basso.
+L'interruttore ha gli attributi **`login_totali`** e **`contatore_dal`**: i login fatti dall'integrazione dall'ultima volta che hai azzerato il contatore. Dopo aver riavviato la centrale chiama il servizio `elkron_mp500.reset_login_counter`: così si vede quanti login la centrale regge. L'interruttore ha anche `sessioni_web` (sessioni web previste, il cui login non è contato come extra). L'entità `Sistema` ha `sessioni_aperte` (sessioni dall'avvio di Home Assistant); con la sessione tenuta aperta deve restare basso.
 
 ## Entità create
 Gli `entity_id` sono fissi e non cambiano se rinomini gli ingressi: `alarm_control_panel.elkron_mp500_sistema` e `binary_sensor.elkron_mp500_ingresso_1`, `..._2`, ... Usali nelle dashboard e nelle automazioni.
@@ -156,7 +156,7 @@ Si usa il comando TCP di inserimento/disinserimento totale della centrale. **Ins
 | "Utente o password del Web Server non validi" | Stesse credenziali della pagina web del modulo. |
 | Sensori sempre "non disponibili" | Log di Home Assistant (`custom_components.elkron_mp500`); `sessioni_aperte`. |
 | Pagina web / app non entrano ("autenticazione fallita") | Spegni `switch.elkron_mp500_connessione`: la centrale tiene un solo accesso web alla volta. |
-| Dopo una chiusura brutale di Home Assistant (container terminato, mancanza di corrente) l'integrazione aspetta e riprova | La centrale tiene la vecchia sessione web per circa 2 minuti (`maxidle` 120) e rifiuta nuovi login. L'integrazione riprova da sola (10, 20, 40, 80 s): non serve fare nulla. Uno stop o un riavvio normale chiude la sessione correttamente. |
+| Dopo una chiusura brutale di Home Assistant (container terminato, mancanza di corrente) l'integrazione aspetta e riprova | La centrale tiene la vecchia sessione web per circa 2 minuti (`maxidle` 120). Dalla 1.9.0 l'integrazione la chiude al prossimo avvio con il cookie che aveva salvato; se non ci riesce riprova da sola (10, 20, 40, 80 s): non serve fare nulla. Uno stop o un riavvio normale chiude la sessione correttamente. |
 | Inserimento: "Stato dopo il comando non confermato" | La centrale non ha cambiato stato (es. ingressi aperti che bloccano l'inserimento): controlla sulla centrale. |
 
 Per il log dettagliato aggiungi in `configuration.yaml`:

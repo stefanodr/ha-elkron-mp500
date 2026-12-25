@@ -1,11 +1,17 @@
 # Changelog
 
-## 1.8.2
+## 1.9.0
 **English**
 - The master switch of the schedule (`switch.elkron_mp500_programmazione`) is now called "Programmazione generale" instead of "Programmazione oraria", which was misleading. The entity id does not change.
+- **Login counter.** The login that follows a planned web session (sector command, tamper/fault read, re-read of names) is no longer counted as "extra": `login_extra` now points only at real problems. New attribute `sessioni_web` (planned web sessions since the counter was reset) on the connection switch and on the `login_extra` sensor.
+- **Reload without the wait.** After a logout the integration lets the module settle for 3 seconds before it logs in again, so changing the options (which reloads the integration) no longer ends in an HTTP 404 and a one-minute wait.
+- **Hard kill of Home Assistant.** The session cookie is kept in a small file while the connection is open and cleared at a clean logout. If Home Assistant was killed, the next start logs that old session out first, instead of waiting for the panel to drop it (about 2 minutes). The failed "return to normal mode" at logout was already harmless (logged at debug level only).
 
 **Italiano**
 - L'interruttore generale della programmazione (`switch.elkron_mp500_programmazione`) ora si chiama "Programmazione generale" invece di "Programmazione oraria", che era fuorviante. L'entity id non cambia.
+- **Contatore dei login.** Il login che segue una sessione web prevista (comando sui settori, lettura di manomissioni e guasti, rilettura dei nomi) non è più contato come "extra": `login_extra` indica solo problemi veri. Nuovo attributo `sessioni_web` (sessioni web previste dal reset del contatore) sull'interruttore di connessione e sul sensore `login_extra`.
+- **Ricaricamento senza attesa.** Dopo un logout l'integrazione lascia 3 secondi al modulo prima di riaccedere, così cambiare le opzioni (che ricarica l'integrazione) non finisce più con un HTTP 404 e un minuto di attesa.
+- **Chiusura brutale di Home Assistant.** Il cookie di sessione viene salvato in un piccolo file mentre la connessione è aperta e cancellato al logout normale. Se Home Assistant è stato terminato di colpo, al prossimo avvio la vecchia sessione viene chiusa subito, invece di aspettare che la centrale la lasci cadere (circa 2 minuti). L'errore al ritorno in modalità normale durante il logout era già innocuo (solo un messaggio di debug).
 
 ## 1.8.1
 **English**

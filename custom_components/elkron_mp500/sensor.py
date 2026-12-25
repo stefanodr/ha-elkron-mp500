@@ -55,5 +55,6 @@ class ElkronLoginExtraSensor(CoordinatorEntity, SensorEntity):
         return {
             "login_totali": self._logins.count,
             "avvii": self._logins.starts,
+            "sessioni_web": self._logins.web,
             "contatore_dal": self._logins.since,
         }

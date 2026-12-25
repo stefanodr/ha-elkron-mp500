@@ -17,6 +17,7 @@ spec = importlib.util.spec_from_file_location(
 )
 proto = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(proto)
+proto.RELEASE_SETTLE = 0.0  # no waiting for the module in tests
 
 
 
@@ -131,6 +132,7 @@ class FakePanel:
             self.logged_in_web = True
         if path == "/user/logout.cgi":
             self.logged_in_web = False
+            self.last_logout_cookie = track
         if path == "/spweco/plantstructure.cgi":
             self.structure_loaded = True
         if path == "/spweco/detailedstates.cgi":
@@ -496,9 +498,14 @@ async def main():
         panel.strict_cookie = True
         # (a) a module that wants its TRACKID: the normal flow carries it
         ck = proto.ElkronTcpClient("127.0.0.1", 5555, timeout=4)
+        cookies = []
+        ck.on_trackid = cookies.append
         try:
             await ck.read_state()
             assert getattr(panel, "clogin_404", 0) == 0
+            assert cookies and cookies[0] in panel.cookies, cookies  # the open session's cookie is reported
+            await ck.close()
+            assert cookies[-1] is None, cookies  # and cleared after a clean logout
             print("module that requires the TRACKID cookie: OK")
         finally:
             await ck.close()
@@ -544,6 +551,17 @@ async def main():
         assert "/user/logout.cgi" in panel.http_paths, panel.http_paths
         panel.mode_delay = 0.0
         print("cancelled login still logs out: OK")
+        # a hard kill left our session open: its cookie is logged out at the next start
+        panel.strict_cookie = True
+        panel.cookies.add("OLD")
+        panel.http_paths.clear()
+        seen = []
+        lonely = proto.ElkronTcpClient("127.0.0.1", 5555, timeout=8)
+        lonely.on_trackid = seen.append
+        await lonely.release_stale_session("OLD")
+        assert panel.http_paths == ["/user/logout.cgi"] and panel.last_logout_cookie == "OLD", (panel.http_paths, panel.last_logout_cookie)
+        panel.strict_cookie = False
+        print("stale session of a hard kill logged out with its stored cookie: OK")
         # (e) the TCP port refuses once right after the mode change: retried
         real_open = asyncio.open_connection
         refused = []

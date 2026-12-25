@@ -20,6 +20,9 @@ DEFAULT_PLANT_ID = "55555555"
 DEFAULT_TECH_CODE = "000000"
 CMD_MODE_2 = {"cmd": 2}
 CMD_MODE_3 = {"cmd": 3}
+# After a logout the module needs a moment before it accepts the next login; a reload of
+# the integration (options change) used to hit that and wait a minute (HTTP 404).
+RELEASE_SETTLE = 3.0
 
 # The IT500WEB is a small embedded server: it was seen to stop answering the
 # /user/*.cgi pages (404) after many logins and to need a power cycle. After a
@@ -541,6 +544,8 @@ class ElkronTcpClient:
         self.paused = False
         self.resume_at = 0.0  # time.monotonic() when a pause ends
         self.on_login = None  # called after every successful web login (counter)
+        self.on_web_session = None  # called when a planned web session ends (its login is not "extra")
+        self.on_trackid = None  # called with the session cookie after login and with None after logout
         self._retry_at = 0.0  # time.monotonic() before which no new login is tried
         self._cleanup_tasks: set[asyncio.Task] = set()
 
@@ -668,7 +673,44 @@ class ElkronTcpClient:
                     self.on_login()
                 except Exception:  # noqa: BLE001 - the counter must never break the login
                     _LOGGER.debug("Contatore login non aggiornato", exc_info=True)
+            self._notify_trackid()
             self._refresh_task = asyncio.create_task(self._refresh_http_session())
+
+    def _notify_trackid(self, value=...) -> None:
+        """Tell the owner which session cookie is open (None: it was closed cleanly)."""
+        if self.on_trackid is None:
+            return
+        try:
+            if value is ...:
+                morsel = self._http.cookie_jar.filter_cookies(URL(self._base_url)).get("TRACKID")
+                value = morsel.value if morsel else None
+            self.on_trackid(value)
+        except Exception:  # noqa: BLE001 - bookkeeping must never break the connection
+            _LOGGER.debug("Cookie di sessione non registrato", exc_info=True)
+
+    async def release_stale_session(self, trackid: str) -> None:
+        """Log out a session of ours that a hard kill left open (the panel keeps it ~2 minutes).
+
+        Best effort: the cookie may be long expired, in which case the module just refuses.
+        """
+        async with aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=self.timeout),
+            cookie_jar=aiohttp.CookieJar(unsafe=True),
+            headers={"User-Agent": "Home Assistant Elkron MP500"},
+        ) as http:
+            http.cookie_jar.update_cookies({"TRACKID": trackid}, URL(self._base_url))
+            try:
+                async with asyncio.timeout(self.timeout):
+                    async with http.post(
+                        self._base_url + "/user/logout.cgi",
+                        data="",
+                        headers={"Content-Type": "application/json; charset=utf-8"},
+                    ) as response:
+                        await response.read()
+                _LOGGER.info("Sessione IT500WEB rimasta aperta (chiusura brusca) chiusa: stato %s", response.status)
+            except Exception as err:  # noqa: BLE001 - best effort
+                _LOGGER.debug("Chiusura della sessione rimasta aperta non riuscita: %r", err)
+        await asyncio.sleep(RELEASE_SETTLE)
 
     async def _fresh_http_session(self) -> None:
         """Throw the cookie away and ask the module for a new TRACKID (cookie-less /sys/info.cgi)."""
@@ -741,6 +783,8 @@ class ElkronTcpClient:
                 _LOGGER.warning("Logout HTTP IT500WEB non riuscito: %r", err)
             finally:
                 await self._http.close()
+            self._notify_trackid(None)
+            await asyncio.sleep(RELEASE_SETTLE)
         self._http = None
 
     async def _refresh_http_session(self) -> None:
@@ -1022,6 +1066,11 @@ class ElkronTcpClient:
                 # The panel needs a moment to release the web login, otherwise the
                 # integration's own login is refused and waits a minute.
                 await asyncio.sleep(3.0)
+                if self.on_web_session is not None:
+                    try:
+                        self.on_web_session()  # the login that follows is expected
+                    except Exception:  # noqa: BLE001
+                        _LOGGER.debug("Contatore sessioni web non aggiornato", exc_info=True)
                 self.resume()
                 self.auto_pause = False
 
